@@ -69,9 +69,8 @@ export interface PluginConfig {
 }
 
 export function apply(ctx: Context, config: PluginConfig = {}) {
-  // 0.3: server managers create their own McpClientHost; raw ctx.plugin(mcpClient, config) is gone.
-  // Real hosts construct the service; tests may provide a fake McpClientHost face on ctx.
-  const mcpHost = (ctx as any).mcpHost ?? new McpClientHost(ctx as any);
+  // Desktop already provides the service through McpServerManager. Standalone hosts may not.
+  const mcpHost = ctx.get("mcpClientHost") ?? new McpClientHost(ctx as any);
   const registry = new ProjectMcpRegistry(ctx as any, {
     mcpHost,
     projectTrust: resolveProjectTrustMode(config.projectTrust),

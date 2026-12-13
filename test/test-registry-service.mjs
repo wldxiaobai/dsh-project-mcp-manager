@@ -74,6 +74,11 @@ const { pass, report } = createReporter("PROJECT REGISTRY SERVICE");
     await mkdir(process.env.DSH_HOME, { recursive: true });
     process.chdir(projSvc);
     const ctxApply = fakeCtx();
+    const desktopHost = ctxApply.mcpHost;
+    Object.defineProperty(ctxApply, "mcpHost", {
+      get() { throw new Error("undeclared Cordis service: mcpHost"); }
+    });
+    ctxApply.get = (name) => name === "mcpClientHost" ? desktopHost : undefined;
     ctxApply.agentsList.push(fakeAgent("session-apply", projSvc));
     apply(ctxApply);
     const provided = ctxApply.provided[PROJECT_MCP_SERVICE];

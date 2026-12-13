@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added a DSH **0.3.0-rc.1** compatibility port without changing the `projectMcp`
   service surface, project trust checks, session isolation, or configuration
-  format. The host now creates an `McpClientHost` and mounts server instances
+  format. The plugin reuses Desktop's `mcpClientHost` or creates one when absent, mounting server instances
   through it (the 0.2 `ctx.plugin(mcp-client, …)` path is gone), and tool
   inspection reads `tools.getAll()` with a `tools.schemas()` fallback.
 - Health and budget inspection treat an unloaded 0.3 tool root and a
