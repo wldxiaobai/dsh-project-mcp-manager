@@ -116,7 +116,6 @@ export function McpEntriesRow({ t, useEntries, save, variant = "settings" }: Mcp
         <div className="dsh-mcp-entries-options">
           <Checkbox checked={draft.sidebar} disabled={busy || readOnly} label={t("entriesSidebar")} onChange={(next) => update({ sidebar: next })} />
           <Checkbox checked={draft.settingsSection} disabled={busy || readOnly} label={t("entriesSettingsSection")} onChange={(next) => update({ settingsSection: next })} />
-          <Checkbox checked={draft.settingsTab} disabled={busy || readOnly} label={t("entriesSettingsTab")} onChange={(next) => update({ settingsTab: next })} />
         </div>
         {showReadOnly && <p className="dsh-mcp-entries-note">{t("entriesReadOnly")}</p>}
         {conflict && !failed && <p className="dsh-mcp-entries-note"><output>{t("entriesConflict")}</output></p>}

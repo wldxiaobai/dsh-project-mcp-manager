@@ -9,12 +9,11 @@ session opens in that project. Changes to the file hot-reload into the running
 dsh process, and tool visibility follows the session's original project
 (`session.header.cwd`). The default
 `dsh-project-mcp-manager` bundle includes the loader and the companion
-`dsh-project-mcp-ui` MCP Manager page for the web and desktop apps (three
-entries — main sidebar, settings sidebar, and a Built-in plugins settings tab — all
-opening the same panel). The UI is
+`dsh-project-mcp-ui` MCP Manager page for the web and desktop apps (two
+entries — main sidebar and settings sidebar — both opening the same panel). The UI is
 enabled by default and can be disabled independently; the loader keeps working.
 
-**Eager capability boundary** (dsh ≥ 0.2.2-rc.1): the official client owns the
+**Eager capability boundary** (dsh ≥ 0.3.0-rc.1): the official client owns the
 protocol, reconnect, tool names, resources, and server instructions. Shipped
 profiles already mount shared MCP resource tools. Official configuration is
 a profile-layer Cordis patch (with that layer's own HMR) plus
@@ -33,6 +32,7 @@ official profile HMR. **Transport types are decided by the official client.**
 
 | Plugin | dsh |
 |---|---|
+| unreleased `dev` (0.3 port) | `0.3` line, from `0.3.0-rc.1` (`engines.dsh`: `>=0.3.0-rc.1 <0.4.0`) |
 | v0.11.x – v0.13.x | `0.2` line, from `0.2.2-rc.1` (`engines.dsh`: `^0.2.2-rc.1`) |
 | v0.10.x | `0.2.1-rc.2` – `0.2.1-rc.5` |
 | v0.7.x – v0.8.x | `0.2.0` line, from `0.2.0-rc.2` |
@@ -44,7 +44,7 @@ Bugs, host mismatches, or ideas belong in
 [Issues](https://github.com/wldxiaobai/dsh-project-mcp-manager/issues) — even a
 short report helps.
 
-## Lazy loading on DSH 0.2.2-rc.1
+## Lazy loading on DSH 0.3.0-rc.1
 
 Choose **Lazy** for a server in MCP Manager, or add `"mode": "lazy"` to
 its entry under `mcpServers` in `.dsh/mcp.json`. In a managed `mcp.yml`
@@ -158,11 +158,10 @@ If you installed `dsh-project-mcp-ui` separately before, see
 ### MCP Manager entries
 
 After you install the manager, the web and desktop apps have an MCP Manager
-page. These three entries open the same page:
+page. These two entries open the same page:
 
 - **MCP Manager** in the main sidebar
 - **MCP Manager** in the Settings sidebar
-- **Settings → Built-in plugins → Plugin: MCP Manager**
 
 A headless profile has no page; the loader works the same. For how to use the
 page, see [MCP Manager page](docs/guide/settings-ui.md).
@@ -170,7 +169,7 @@ page, see [MCP Manager page](docs/guide/settings-ui.md).
 ### MCP Manager entry settings
 
 Go to **Settings → General → MCP management page entries**, choose
-**Configure…**, and tick the entries you want. You can turn off all three; this
+**Configure…**, and tick the entries you want. You can turn off both entries; this
 row always stays, so you can turn them back on. The same row is on the main
 sidebar's **Plugins → `dsh-project-mcp-manager`** page, and both places change
 the same setting.

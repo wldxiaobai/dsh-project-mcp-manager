@@ -159,7 +159,6 @@ const ALL_KEYS = [
   "main:project-mcp",
   "plugins.bundle.config:dsh-project-mcp-manager",
   "settings.general.item:mcp-entries",
-  "settings.plugins.tab:projectMcp",
   "settings.section.icon:project-mcp",
   "settings.section:project-mcp",
   "sidebar.panellist:project-mcp"
@@ -169,9 +168,8 @@ const ALL_KEYS = [
   const h = harness();
   client.apply(h.ctx);
   assert.deepEqual(keys(h.entries), ALL_KEYS, "all entries default to visible, plus the General row");
-  assert.deepEqual(h.entries.get("settings.plugins.tab:projectMcp").options.label(), "t:tab");
   assert.deepEqual(h.entries.get("main:project-mcp").options.key, "project-mcp");
-  pass("apply registers three entries and both config rows by default");
+  pass("apply registers two entries and both config rows by default");
 }
 
 {
@@ -219,7 +217,7 @@ const ALL_KEYS = [
   assert.ok(h.entries.has("main:project-mcp") && h.entries.has("sidebar.panellist:project-mcp"));
   h.setActivePanel("project-mcp");
   const before = h.calls.length;
-  h.setValue({ sidebar: false, settingsSection: true, settingsTab: true });
+  h.setValue({ sidebar: false, settingsSection: true });
   const added = h.calls.slice(before);
   assert.equal(added[0], "selectPanel:null", "the page is left before its registration is released");
   const navigationIndex = added.indexOf("selectPanel:null");
@@ -234,11 +232,11 @@ const ALL_KEYS = [
 {
   const h = harness();
   client.apply(h.ctx);
-  h.setValue({ sidebar: false, settingsSection: false, settingsTab: false });
+  h.setValue({ sidebar: false, settingsSection: false });
   assert.deepEqual(keys(h.entries), ["plugins.bundle.config:dsh-project-mcp-manager", "settings.general.item:mcp-entries"], "both config rows always survive");
-  h.setValue({ sidebar: true, settingsSection: true, settingsTab: true });
+  h.setValue({ sidebar: true, settingsSection: true });
   assert.deepEqual(keys(h.entries), ALL_KEYS, "entries come back without a reload");
-  pass("all three entries can be closed and restored");
+  pass("both entries can be closed and restored");
 }
 
 {
@@ -247,7 +245,7 @@ const ALL_KEYS = [
   h.setValue({ settingsSection: false });
   assert.equal(h.entries.has("settings.section:project-mcp"), false);
   assert.equal(h.entries.has("settings.section.icon:project-mcp"), false);
-  assert.equal(h.entries.has("settings.plugins.tab:projectMcp"), true);
+  assert.equal(h.entries.has("settings.plugins.tab:projectMcp"), false, "the removed 0.2 settings tab must not be registered");
   h.setValue({ settingsSection: true });
   assert.ok(h.entries.has("settings.section:project-mcp") && h.entries.has("settings.section.icon:project-mcp"));
   pass("the settings section and its glyph are added and removed together");

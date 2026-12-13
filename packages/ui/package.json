@@ -22,8 +22,7 @@
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-sidebar",
-        "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-settings-plugins"
+        "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
   },
@@ -40,29 +39,28 @@
     "dsh-project-mcp-manager": "0.13.0"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-native-command": "^0.2.2-rc.1",
-    "@deepseek-ai/schemastery": "~3.19.0",
+    "@deepseek-ai/dsh-native-command": "0.3.0-rc.1",
+    "@deepseek-ai/schemastery": "~3.20.0",
     "yaml": "^2.9.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.1.0",
-    "@deepseek-ai/dsh-client-connection": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-locale": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-layout": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-settings": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-settings-plugins": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-sidebar": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.2.2-rc.1",
-    "@types/react": "~18.3.1",
+    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/dsh-client-connection": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-layout": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-sidebar": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.1",
+    "@types/react": "19.3.2",
     "dsh-project-mcp-manager": "workspace:0.13.0",
     "esbuild": "^0.25.0",
-    "react": "^18.3.1",
+    "react": "19.3.1",
     "typescript": "^7.0.2"
   },
   "engines": {
-    "dsh": "^0.2.2-rc.1"
+    "dsh": ">=0.3.0-rc.1 <0.4.0"
   },
   "license": "MIT"
 }

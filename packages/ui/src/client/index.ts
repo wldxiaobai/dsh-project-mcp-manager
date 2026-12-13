@@ -9,7 +9,7 @@
  * without reloading the page.
  */
 import type { Context } from "@deepseek-ai/cordis";
-import { McpPanel, installPanelStyle } from "./McpPanel.tsx";
+import { installPanelStyle } from "./McpPanel.tsx";
 import { McpEntriesRow, McpPluginEntriesRow } from "./entries-row.tsx";
 import { McpPanelIcon, McpSettingsSection, McpSidebarPage } from "./entries.tsx";
 import { createEntriesController, leavePanelIfOpen, type PanelNavigator } from "./entries-controller.ts";
@@ -92,11 +92,6 @@ export function apply(ctx: Context): void {
             icon();
           };
         }
-      },
-      settingsTab: {
-        // No shell around the panel, so no back button: the settings panel's own
-        // close button is the way out.
-        attach: () => slots.inject("settings.plugins.tab", () => slots.register(registrations.settingsTab, McpPanel))
       }
     }
   });

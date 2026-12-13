@@ -39,8 +39,6 @@ export interface EntryRegistrations {
   readonly settingsSection: object;
   /** 设置页左侧栏图标，id 与分区相同。 */
   readonly settingsSectionIcon: object;
-  /** 设置 → 插件 里的旧标签页。 */
-  readonly settingsTab: object;
   /** 设置 → 通用 里的入口开关行。 */
   readonly generalRow: object;
   /** 插件管理页 → dsh-project-mcp-manager 页面里的入口开关行。 */
@@ -73,13 +71,6 @@ export function entryRegistrations(t: Translate, deps: EntriesRegistryDeps): Ent
     settingsSectionIcon: {
       name: "settings.section.icon",
       id: PANEL_ID,
-      locale: NS
-    },
-    settingsTab: {
-      name: "settings.plugins.tab",
-      id: "projectMcp",
-      order: 30,
-      label: () => t("tab"),
       locale: NS
     },
     generalRow: {

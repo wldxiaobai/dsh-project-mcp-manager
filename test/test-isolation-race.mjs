@@ -69,7 +69,7 @@ function fakeCtx() {
       if (typeof callback === "function") disposers.push(callback);
     },
     logger: { warn() {}, error() {}, info() {} },
-    tools: { schemas: () => schemas },
+    tools: { schemas: () => schemas, getAll: () => (typeof ctx.tools.schemas === "function" ? ctx.tools.schemas() : schemas) },
     holdFibers: false,
     held: [],
     holdDispose: false,
@@ -93,6 +93,26 @@ function fakeCtx() {
       else queueMicrotask(() => resolveReady());
       mounts.push(config);
       return fiber;
+    },
+    /** 0.3 McpClientHost face; same mount/dispose expectations as the old plugin fiber. */
+    mcpHost: {
+      mount(config) {
+        let resolveReady;
+        const instance = {
+          config,
+          ready: new Promise((resolve) => { resolveReady = resolve; }),
+          dispose: async () => {
+            disposals.push(config.serverName);
+            if (ctx.holdDispose) {
+              await new Promise((resolveDispose) => { ctx.releaseDispose.push(resolveDispose); });
+            }
+          }
+        };
+        if (ctx.holdFibers) ctx.held.push(() => resolveReady());
+        else queueMicrotask(() => resolveReady());
+        mounts.push(config);
+        return instance;
+      }
     },
     get agents() {
       return { list: () => agents, isOwnedBy: () => false };

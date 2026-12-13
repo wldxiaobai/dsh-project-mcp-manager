@@ -14,18 +14,15 @@ export interface EntryFlags {
   readonly sidebar: boolean;
   /** 设置页左侧栏分区 + 导航图标。 */
   readonly settingsSection: boolean;
-  /** 设置 → 插件 里的旧标签页。 */
-  readonly settingsTab: boolean;
 }
 
 /** 三个默认都显示，与 v0.11.1 的行为一致。 */
 export const DEFAULT_ENTRY_FLAGS: EntryFlags = {
   sidebar: true,
-  settingsSection: true,
-  settingsTab: true
+  settingsSection: true
 };
 
-export const ENTRY_KEYS = ["sidebar", "settingsSection", "settingsTab"] as const;
+export const ENTRY_KEYS = ["sidebar", "settingsSection"] as const;
 export type EntryKey = (typeof ENTRY_KEYS)[number];
 
 /** 浏览器侧看到的配置表单快照（`ConfigFormSnapshot` 的最小结构）。 */

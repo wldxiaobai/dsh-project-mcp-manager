@@ -11,6 +11,7 @@
  */
 import { Context } from "@deepseek-ai/cordis";
 import Schema from "@deepseek-ai/schemastery";
+import { McpClientHost } from "@deepseek-ai/dsh-mcp-client";
 import { MCP_PLUGIN_NAME } from "./mcp-file.js";
 import { PROFILE_ENV } from "./dsh-paths.js";
 import { ProjectMcpRegistry, profileNameFromConfigPath } from "./registry.js";
@@ -68,7 +69,11 @@ export interface PluginConfig {
 }
 
 export function apply(ctx: Context, config: PluginConfig = {}) {
+  // 0.3: server managers create their own McpClientHost; raw ctx.plugin(mcpClient, config) is gone.
+  // Real hosts construct the service; tests may provide a fake McpClientHost face on ctx.
+  const mcpHost = (ctx as any).mcpHost ?? new McpClientHost(ctx as any);
   const registry = new ProjectMcpRegistry(ctx as any, {
+    mcpHost,
     projectTrust: resolveProjectTrustMode(config.projectTrust),
     /** 全局已装载 mcp-client 行的 serverName：从 loader include entry 的
      *  config.patches（dsh-app-boot 传入的已生效 patch 配置，含 bundle 层

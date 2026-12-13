@@ -47,7 +47,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { access, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { Context } from "@deepseek-ai/cordis";
-import * as mcpClient from "@deepseek-ai/dsh-mcp-client";
 import { PROJECT_MCP_UPDATED_EVENT } from "./service.js";
 import { extractManagedRows, readPatchFile, updateManagedRows, withPatchLock, MCP_PLUGIN_NAME, type PatchRow } from "./mcp-file.js";
 import {
@@ -99,7 +98,7 @@ import {
   type McpScopeInfo,
   type McpServerView
 } from "./model.js";
-import { mcpToolBudgetStats, mcpToolCount, parseToolBudgetWarn, schemaToolId } from "./status.js";
+import { listedToolDefinitions, mcpToolBudgetStats, mcpToolCount, parseToolBudgetWarn, schemaToolId } from "./status.js";
 import {
   emptyTrustDocument,
   isTrustedIn,
@@ -235,7 +234,10 @@ export interface ProjectServerState {
   row: PatchRow;
   /** 行来源（遮蔽优先序见模块注释）；旧调用方可缺省。 */
   source?: McpRowSource;
-  fiber?: any;
+  /** 0.3 McpClientHost instance (ready/dispose); replaced the 0.2 ctx.plugin fiber. */
+  instance?: any;
+  /** 0.3 connection status handle; its connected toolCount is root-independent. */
+  status?: any;
   lazy?: LazyConnections;
   phase: ProjectServerPhase;
   error?: string;
@@ -310,6 +312,8 @@ export interface ProjectMcpRegistryOptions {
    * `$DSH_HOME/mcp-trust.json` 里记录的 workspace，其余连文件都不读。
    */
   projectTrust?: ProjectTrustMode;
+  /** 0.3 MCP client host (created by the plugin entry); mounts/disposes server instances. */
+  mcpHost: any;
 }
 
 interface ProjectEntry {
@@ -929,6 +933,7 @@ function inputFromAddDraft(source: McpRowSource, draft: McpAddDraft): unknown {
 export class ProjectMcpRegistry {
   private readonly ctx: any;
   private readonly providers: ProjectMcpRegistryOptions;
+  private readonly mcpHost: any;
 
   /** projectKey → 项目条目（含已装载服务器）。 */
   private readonly projects = new Map<string, ProjectEntry>();
@@ -1071,6 +1076,9 @@ export class ProjectMcpRegistry {
   constructor(ctx: any, providers: ProjectMcpRegistryOptions) {
     this.ctx = ctx;
     this.providers = providers;
+    // The plugin entry creates the host; tests may inject it through the fake ctx.
+    this.mcpHost = providers.mcpHost ?? this.ctx?.mcpHost;
+    if (this.mcpHost === undefined) throw new Error("ProjectMcpRegistry requires an McpClientHost");
     this.projectTrustMode = providers.projectTrust ?? "inherit";
 
     // dsh 0.2 的 agent/created 带 source（startup|resume|clear|compact），覆盖原 session-start 的补扫。
@@ -1199,7 +1207,7 @@ export class ProjectMcpRegistry {
     if (this.userWatcher !== undefined) void this.userWatcher.close().catch(() => {});
     this.disposeRestrictions();
     this.disposeLazyTools?.();
-    this.disposeMountedFibers();
+    this.disposeMountedInstances();
     this.suppressedGlobals.clear();
   }
 
@@ -1214,21 +1222,21 @@ export class ProjectMcpRegistry {
     this.restrictions.clear();
   }
 
-  private disposeServerFibers(servers: Map<string, ProjectServerState>): void {
+  private disposeServerInstances(servers: Map<string, ProjectServerState>): void {
     for (const state of servers.values()) {
       void state.lazy?.dispose();
       try {
-        state.fiber?.dispose();
+        state.instance?.dispose();
       } catch {
         // fiber 随插件 ctx 一并销毁
       }
     }
   }
 
-  private disposeMountedFibers(): void {
-    for (const entry of this.projects.values()) this.disposeServerFibers(entry.servers);
+  private disposeMountedInstances(): void {
+    for (const entry of this.projects.values()) this.disposeServerInstances(entry.servers);
     this.projects.clear();
-    this.disposeServerFibers(this.globalServers);
+    this.disposeServerInstances(this.globalServers);
     this.globalServers.clear();
   }
 
@@ -1450,14 +1458,14 @@ export class ProjectMcpRegistry {
     return true;
   }
 
-  /** 把 fiber.dispose 串到该生效名的释放链上。后一次同名挂载会等到整条链结束。 */
-  private releaseFiber(state: ProjectServerState): void {
+  /** 0.3 McpClientHost instance disposal; retains the per-name release ordering. */
+  private releaseInstance(state: ProjectServerState): void {
     const name = state.effectiveName;
     const previous = this.nameRelease.get(name) ?? Promise.resolve();
     const current = previous.then(async () => {
       try {
         await state.lazy?.dispose();
-        await state.fiber?.dispose();
+        await state.instance?.dispose();
       } catch {
         // fiber 已随上下文销毁
       }
@@ -1959,7 +1967,7 @@ export class ProjectMcpRegistry {
       const mounted = this.projects.get(key)?.servers;
       for (const { rawName, row } of entry.rows) {
         const state = mounted?.get(rawName);
-        if (state?.fiber === undefined || row.disabled === true || row.config?.mode === "lazy") continue;
+        if (state?.instance === undefined || row.disabled === true || row.config?.mode === "lazy") continue;
         retained.set(key + "\0" + rawName, state.effectiveName);
       }
     }
@@ -2558,16 +2566,16 @@ export class ProjectMcpRegistry {
       });
       return undefined;
     }
-    let fiber: any;
+    let instance: any;
     try {
-      fiber = this.ctx.plugin(mcpClient as any, built.config);
+      instance = this.mcpHost.mount(built.config as any);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await container.diag({ kind: "plugin-throw", effectiveName, error: message });
       this.ctx.logger.error(`${container.label} "${effectiveName}" 装载失败：${message}`);
       return "plugin-throw";
     }
-    this.trackMount(container, item, effectiveName, fiber);
+    this.trackMount(container, item, effectiveName, instance);
     return undefined;
   }
 
@@ -2611,7 +2619,7 @@ export class ProjectMcpRegistry {
   }
 
   /** 登记装载中状态，并把 fiber 的 settle 结果回写到状态、诊断与会话过滤。 */
-  private trackMount(container: MountContainer, item: DesiredProjectRow, effectiveName: string, fiber: any) {
+  private trackMount(container: MountContainer, item: DesiredProjectRow, effectiveName: string, instance: any) {
     const state: ProjectServerState = {
       projectRoot: container.projectRoot,
       scope: container.scope,
@@ -2619,13 +2627,14 @@ export class ProjectMcpRegistry {
       effectiveName,
       row: item.row,
       source: item.source,
-      fiber,
+      instance,
       phase: "mounting"
     };
     container.servers.set(item.rawName, state);
-    fiber.then(
-      () => {
+    instance.ready.then(
+      (status: any) => {
         if (!container.isCurrent(state)) return;
+        state.status = status;
         state.phase = "active";
         state.error = undefined;
         this.enqueueDiag(container, { kind: "active", effectiveName });
@@ -2667,7 +2676,7 @@ export class ProjectMcpRegistry {
     const state = container.servers.get(rawName);
     if (state === undefined) return;
     state.phase = "unloading";
-    this.releaseFiber(state);
+    this.releaseInstance(state);
     await this.waitForNameRelease(state.effectiveName);
     container.servers.delete(rawName);
   }
@@ -2683,6 +2692,21 @@ export class ProjectMcpRegistry {
     const created: MountHealth = { everHadTools: false, remountCount: 0, nextRemountAt: 0, givenUp: false };
     this.healthByMount.set(key, created);
     return created;
+  }
+
+  /** Root-independent tool count from the 0.3 status handle; undefined when unavailable. */
+  private instanceToolCount(state: ProjectServerState): number | undefined {
+    try {
+      const status = state.status?.current?.();
+      if (status?.state === "connected" && typeof status.toolCount === "number") return status.toolCount;
+    } catch {
+      // status handle unavailable; fall back to the tool face
+    }
+    return undefined;
+  }
+
+  private displayToolCount(state: ProjectServerState): number {
+    return this.instanceToolCount(state) ?? mcpToolCount(this.ctx, state.effectiveName);
   }
 
   /**
@@ -2739,7 +2763,18 @@ export class ProjectMcpRegistry {
     for (const state of snapshotValues(container.servers)) {
       if (this.disposed || !container.isCurrent(state) || state.row.disabled === true) continue;
       const health = this.healthOf(container.key, state.rawName);
-      if (mcpToolCount(this.ctx, state.effectiveName) > 0) {
+      const instanceCount = this.instanceToolCount(state);
+      if (instanceCount !== undefined) {
+        if (instanceCount > 0) {
+          this.recoverMountHealth(health, container.key + "\u0000" + state.rawName);
+          continue;
+        }
+        await this.maybeRemountZeroTools(container, state, health);
+        continue;
+      }
+      const stats = mcpToolBudgetStats(this.ctx, state.effectiveName);
+      if (!stats.observable) continue;
+      if (stats.tools > 0) {
         this.recoverMountHealth(health, container.key + "\u0000" + state.rawName);
         continue;
       }
@@ -2777,6 +2812,7 @@ export class ProjectMcpRegistry {
       for (const state of servers.values()) {
         if (state.phase !== "active") continue;
         const stats = mcpToolBudgetStats(this.ctx, state.effectiveName);
+        if (!stats.observable) continue;
         const over = stats.tools > budget.maxTools || stats.bytes > budget.maxBytes;
         if (!over) {
           this.warnGated("budget\u0000" + state.effectiveName, "", () => {});
@@ -2946,11 +2982,7 @@ export class ProjectMcpRegistry {
 
   /** 宿主工具层当前注册的全部工具 id；取不到时按空集（本轮不新增限制，下次 sweep 补）。 */
   private registeredToolIds(): string[] {
-    try {
-      return (this.ctx.tools?.schemas?.() ?? []).map((schema: any) => schemaToolId(schema)).filter((id: string) => id !== "");
-    } catch {
-      return [];
-    }
+    return listedToolDefinitions(this.ctx).map((schema: any) => schemaToolId(schema)).filter((id: string) => id !== "");
   }
 
   private applyRestriction(agent: any, deny: string[]) {
@@ -3256,18 +3288,29 @@ export class ProjectMcpRegistry {
    * 但仍扣除本项目不可见的 Lazy 代理，不按配置数量合成 schema。
    */
   private schemasForAgent(agent: any): unknown[] {
+    const read = (registry: any, scope: any): unknown[] | undefined => {
+      if (registry === undefined) return undefined;
+      if (typeof registry.getAll === "function") {
+        const list = registry.getAll(scope);
+        return Array.isArray(list) ? list : undefined;
+      }
+      if (typeof registry.schemas === "function") {
+        const list = registry.schemas(scope);
+        return Array.isArray(list) ? list : undefined;
+      }
+      return undefined;
+    };
     const scoped = agent?.ctx?.tools;
-    if (scoped !== undefined && typeof scoped.schemas === "function") {
+    if (scoped !== undefined) {
       try {
-        const list = scoped.schemas(agent);
-        if (Array.isArray(list)) return list;
+        const list = read(scoped, agent);
+        if (list !== undefined) return list;
       } catch {
         // 落到全局视图
       }
     }
     try {
-      const list = this.ctx?.tools?.schemas?.();
-      if (!Array.isArray(list)) return [];
+      const list = read(this.ctx?.tools, undefined) ?? [];
       const project = this.agentProjects.get(agent?.id);
       if (this.visibleLazyMounts(project).length > 0) return list;
       return list.filter((schema) => !isLazyToolName(schemaToolId(schema)));
@@ -3402,7 +3445,7 @@ export class ProjectMcpRegistry {
       ...(effectiveName === undefined ? {} : { effectiveServerName: effectiveName }),
       fiberPhase: fiberPhaseFor(state, located.row, owned),
       skipReason: skipReasonFor(this.skipReasons, scopeKey, rawName, state, located.row) ?? null,
-      toolCount: owned && state?.phase === "active" ? mcpToolCount(this.ctx, state.effectiveName) : 0
+      toolCount: owned && state?.phase === "active" ? this.displayToolCount(state) : 0
     };
   }
 
@@ -3939,7 +3982,7 @@ export class ProjectMcpRegistry {
             effectiveServerName: state?.effectiveName ?? r.rawName,
             fiberPhase: fiberPhaseFor(state, r.row, owned),
             skipReason: skipReasonFor(this.skipReasons, GLOBAL_SCOPE_KEY, r.rawName, state, r.row) ?? null,
-            toolCount: owned && state?.phase === "active" ? mcpToolCount(this.ctx, state.effectiveName) : 0
+            toolCount: owned && state?.phase === "active" ? this.displayToolCount(state) : 0
           };
         })
         .filter((v): v is NonNullable<typeof v> => v !== undefined)
@@ -3998,7 +4041,7 @@ export class ProjectMcpRegistry {
         ...(effectiveName === undefined ? {} : { effectiveServerName: effectiveName }),
         fiberPhase: fiberPhaseFor(state, row, owned),
         skipReason: skipReasonFor(this.skipReasons, key, rawName, state, row) ?? null, // env-missing / env-invalid / config-invalid / plugin-throw / name-taken / give-up
-        toolCount: owned && state?.phase === "active" ? mcpToolCount(this.ctx, state.effectiveName) : 0
+        toolCount: owned && state?.phase === "active" ? this.displayToolCount(state) : 0
       });
     }
     return out;

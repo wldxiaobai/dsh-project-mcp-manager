@@ -137,7 +137,10 @@ export function fakeCtx() {
     },
     logger: { warn() {}, error() {}, info() {} },
     tools: {
-      schemas: () => schemas
+      schemas: () => schemas,
+      // Test fixtures may replace `schemas` after construction; keep the 0.3
+      // face delegating to that same observation seam.
+      getAll: () => (typeof ctx.tools.schemas === "function" ? ctx.tools.schemas() : schemas)
     },
     holdFibers: false,
     held: [],
@@ -161,6 +164,31 @@ export function fakeCtx() {
       if (ctx.holdFibers) ctx.held.push(release);
       else queueMicrotask(release);
       return fiber;
+    },
+    /** 0.3 McpClientHost face for registry tests; keeps the same mount/dispose expectations. */
+    mcpHost: {
+      mount(config) {
+        let release;
+        const ready = new Promise((resolve) => {
+          release = resolve;
+        });
+        const instance = {
+          config,
+          ready,
+          dispose: async () => {
+            disposals.push(config.serverName);
+            if (ctx.holdDispose) {
+              await new Promise((resolveDispose) => {
+                ctx.releaseDispose.push(resolveDispose);
+              });
+            }
+          }
+        };
+        mounts.push(config);
+        if (ctx.holdFibers) ctx.held.push(release);
+        else queueMicrotask(release);
+        return instance;
+      }
     },
     get agents() {
       return {

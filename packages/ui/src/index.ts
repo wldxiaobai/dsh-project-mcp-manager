@@ -41,8 +41,7 @@ export const inject = ["projectMcp"];
  */
 export const Config = Schema.object({
   sidebar: Schema.boolean().default(true).volatile(),
-  settingsSection: Schema.boolean().default(true).volatile(),
-  settingsTab: Schema.boolean().default(true).volatile()
+  settingsSection: Schema.boolean().default(true).volatile()
 });
 
 const YML_SOURCES = new Set<McpRowSource>(["dsh-project", "dsh-profile-user-yml", "dsh-user-yml"]);

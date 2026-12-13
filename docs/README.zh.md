@@ -7,10 +7,10 @@
 `@deepseek-ai/dsh-mcp-client`），文件改动热重载到运行中的 dsh 进程，并按会话
 原始项目（`session.header.cwd`）控制工具可见性。`dsh-project-mcp-manager` 的默认 bundle 包含装载器和
 配套包 `dsh-project-mcp-ui` 提供的 web 端与桌面端 MCP 管理页（主页左侧栏、设置页
-左侧栏与设置里的插件标签页三个入口，打开同一个页面）。
+左侧栏两个入口，打开同一个页面）。
 UI 默认启用，可以单独停用；装载器继续工作。
 
-**Eager 模式的能力边界**（dsh ≥ 0.2.2-rc.1）：协议、重连、工具名、resources 与服务器
+**Eager 模式的能力边界**（dsh ≥ 0.3.0-rc.1）：协议、重连、工具名、resources 与服务器
 instructions 归官方 client。发行版 profile 已经装了共享的 MCP 资源工具。官方
 配置是 profile 层 Cordis patch（该层自有 HMR）加上 `plugin_manager`。宿主还没做、
 仍由本插件负责的是：
@@ -28,6 +28,7 @@ client 决定。**
 
 | 插件版本 | dsh 版本 |
 |---|---|
+| 未发布 `dev`（0.3 移植） | `0.3` 线，从 `0.3.0-rc.1` 起（`engines.dsh`：`>=0.3.0-rc.1 <0.4.0`） |
 | v0.11.x – v0.13.x | `0.2` 线，从 `0.2.2-rc.1` 起（`engines.dsh`：`^0.2.2-rc.1`） |
 | v0.10.x | `0.2.1-rc.2` – `0.2.1-rc.5` |
 | v0.7.x – v0.8.x | `0.2.0` 线，从 `0.2.0-rc.2` 起 |
@@ -38,7 +39,7 @@ client 决定。**
 不适配或有想法，请开
 [Issue](https://github.com/wldxiaobai/dsh-project-mcp-manager/issues)——哪怕几句话也很有用。
 
-## DSH 0.2.2-rc.1 按需加载
+## DSH 0.3.0-rc.1 按需加载
 
 在 MCP 管理页把指定服务器的「加载模式」设为「按需加载」，或在
 `.dsh/mcp.json` 的 `mcpServers` 条目中添加 `"mode": "lazy"`。
@@ -135,18 +136,17 @@ dsh plugin --profile web add link:<你的 dsh-mcp-project 源码目录>
 
 ### MCP 管理页入口
 
-安装 manager 后，web 端和桌面端都有 MCP 管理页。下面三个入口打开同一个页面：
+安装 manager 后，web 端和桌面端都有 MCP 管理页。下面两个入口打开同一个页面：
 
 - 主页左侧栏的「MCP 管理」
 - 设置页左侧栏的「MCP 管理」
-- 设置 → 内置插件 →「插件：MCP 管理」
 
 headless profile 没有页面，装载器照常工作。页面用法见
 [MCP 管理页](guide/settings-ui.zh.md)。
 
 ### MCP 管理页入口设置
 
-在 **设置 → 通用 →「MCP 管理页入口」** 点「设置…」，勾选要显示的入口。三个可以
+在 **设置 → 通用 →「MCP 管理页入口」** 点「设置…」，勾选要显示的入口。两个可以
 全部关掉；这一行始终保留，随时可以重新打开。主页 →「插件」→
 `dsh-project-mcp-manager` 页面里也有这一行，两处改的是同一份设置。
 

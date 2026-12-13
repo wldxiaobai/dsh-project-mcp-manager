@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Added a DSH **0.3.0-rc.1** compatibility port without changing the `projectMcp`
+  service surface, project trust checks, session isolation, or configuration
+  format. The host now creates an `McpClientHost` and mounts server instances
+  through it (the 0.2 `ctx.plugin(mcp-client, …)` path is gone), and tool
+  inspection reads `tools.getAll()` with a `tools.schemas()` fallback.
+- Health and budget inspection treat an unloaded 0.3 tool root and a
+  PTC-only program-entry view as **unobservable**, not as zero MCP tools, so a
+  working Eager server is not remounted or hidden just because its root cannot
+  list registrations. When available, the connection status handle's
+  root-independent `toolCount` drives health and displayed counts; budget bytes
+  are skipped for unobservable roots.
+- The MCP Manager page now has two entries: the main sidebar and the Settings
+  sidebar. The removed `settings.plugins.tab` slot and the
+  `@deepseek-ai/dsh-client-ui-settings-plugins` package are no longer used. The
+  General row keeps its `sidebar` and `settingsSection` switches.
+- Dependency floors target the DSH 0.3 line (`0.3.0-rc.1`); package versions
+  are intentionally unchanged in this compatibility change.
+
 ### Added
 
 - Opt-in workspace trust gate for the project layer. With
