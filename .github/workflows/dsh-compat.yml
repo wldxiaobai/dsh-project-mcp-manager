@@ -34,8 +34,8 @@ jobs:
       - name: Check DSH dependency line
         run: node .github/scripts/check-dsh-compat.mjs 0.2
 
-      - name: Type-check core
-        run: pnpm exec tsc -p tsconfig.json --noEmit
+      - name: Type-check core and emit declarations
+        run: pnpm exec tsc -p tsconfig.json --emitDeclarationOnly
 
       - name: Type-check UI host
         run: pnpm exec tsc -p packages/ui/tsconfig.json --noEmit
