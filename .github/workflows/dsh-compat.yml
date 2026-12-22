@@ -1,0 +1,44 @@
+name: DSH compatibility
+
+# This check is deliberately limited to the DSH version boundary:
+# manifest/lockfile line alignment and TypeScript compatibility against the
+# locked packages. It does not run the runtime test suite.
+on:
+  pull_request:
+    branches: [dev]
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.3.4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check DSH dependency line
+        run: node .github/scripts/check-dsh-compat.mjs 0.3
+
+      - name: Type-check core and emit declarations
+        run: pnpm exec tsc -p tsconfig.json --emitDeclarationOnly
+
+      - name: Type-check UI host
+        run: pnpm exec tsc -p packages/ui/tsconfig.json --noEmit
+
+      - name: Type-check UI client
+        run: pnpm exec tsc -p packages/ui/tsconfig.client.json --noEmit
