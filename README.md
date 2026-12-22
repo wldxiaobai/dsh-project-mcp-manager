@@ -33,6 +33,7 @@ official profile HMR. **Transport types are decided by the official client.**
 
 | Plugin | dsh |
 |---|---|
+| v0.14.x | `0.3` line, from `0.3.0-rc.1` (`engines.dsh`: `^0.3.0-rc.1`) |
 | v0.11.x – v0.13.x | `0.2` line, from `0.2.2-rc.1` (`engines.dsh`: `^0.2.2-rc.1`) |
 | v0.10.x | `0.2.1-rc.2` – `0.2.1-rc.5` |
 | v0.7.x – v0.8.x | `0.2.0` line, from `0.2.0-rc.2` |
@@ -272,3 +273,7 @@ Thanks to everyone who has contributed code to this project:
   mounts with per-session tool, instruction, and resource isolation, plus
   per-session Lazy activation
   ([#32](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/32)).
+- [@m0nstrum](https://github.com/m0nstrum): opt-in per-workspace trust gate,
+  `dsh-mcp trust` / `untrust` / `trusted`, workspace-level untrusted
+  diagnostics, and MCP Manager trust actions
+  ([#36](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/36)).

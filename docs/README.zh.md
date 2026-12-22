@@ -28,6 +28,7 @@ client 决定。**
 
 | 插件版本 | dsh 版本 |
 |---|---|
+| v0.14.x | `0.3` 线，从 `0.3.0-rc.1` 起（`engines.dsh`：`^0.3.0-rc.1`） |
 | v0.11.x – v0.13.x | `0.2` 线，从 `0.2.2-rc.1` 起（`engines.dsh`：`^0.2.2-rc.1`） |
 | v0.10.x | `0.2.1-rc.2` – `0.2.1-rc.5` |
 | v0.7.x – v0.8.x | `0.2.0` 线，从 `0.2.0-rc.2` 起 |
@@ -232,3 +233,6 @@ PR 请提交到 `dev` 分支。环境搭建、自查清单与提交约定见
 - [@yangjh0127](https://github.com/yangjh0127)：切换会话时保持工作区 MCP 常驻挂载，
   工具、服务器说明与资源按会话隔离，Lazy 按会话独立激活
   （[#32](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/32)）。
+- [@m0nstrum](https://github.com/m0nstrum)：可选的按 workspace 信任门、
+  `dsh-mcp trust` / `untrust` / `trusted`、工作区级未信任诊断与管理页信任操作
+  （[#36](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/36)）。
