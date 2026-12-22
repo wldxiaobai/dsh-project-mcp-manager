@@ -29,7 +29,7 @@ const lock = { importers: {}, packages: {}, snapshots: {} };
 for (const document of lockDocuments) {
   const value = document.toJS() ?? {};
   for (const [importer, sections] of Object.entries(value.importers ?? {})) {
-    lock.importers[importer] = { ...(lock.importers[importer] ?? {}), ...(sections ?? {}) };
+    lock.importers[importer] = { ...lock.importers[importer], ...sections };
   }
   Object.assign(lock.packages, value.packages ?? {});
   Object.assign(lock.snapshots, value.snapshots ?? {});
@@ -40,8 +40,16 @@ const check = (condition, message) => {
   if (!condition) failures.push(message);
 };
 
-const versionLines = (spec) =>
-  [...String(spec).matchAll(/(\d+)\.(\d+)\.(\d+)/g)].map((match) => `${match[1]}.${match[2]}`);
+function versionLines(spec) {
+  const lines = [];
+  for (const token of String(spec).split(/[^0-9A-Za-z.-]+/)) {
+    const parts = token.split(".");
+    if (parts.length >= 3 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1]) && /^\d+(?:-|$)/.test(parts[2])) {
+      lines.push(`${parts[0]}.${parts[1]}`);
+    }
+  }
+  return lines;
+}
 
 function checkLine(spec, label) {
   if (typeof spec !== "string") {
@@ -64,7 +72,8 @@ function exactVersion(spec) {
 }
 
 function versionOf(spec) {
-  return /(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(String(spec))?.[1];
+  const head = String(spec).split("(")[0];
+  return exactVersion(head) ? head : undefined;
 }
 
 function lineOfVersion(version) {
