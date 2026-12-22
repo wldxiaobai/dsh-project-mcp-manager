@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-23
+
+Versioned together with `dsh-project-mcp-ui` 0.14.1. Code quality, CI supply-chain
+hardening, and regex performance maintenance release with no behavioral or API
+changes from `0.14.0`.
+
+### Fixed
+
+- Pinned GitHub Actions in `.github/workflows/dsh-compat.yml` (`actions/checkout`,
+  `pnpm/action-setup`, `actions/setup-node`) to full 40-character commit SHAs.
+- Replaced non-anchored regular expressions with linear-time parsing in
+  `.github/scripts/check-dsh-compat.mjs` and `src/mcp-file.ts` (`trimEnd()`).
+
+### Changed
+
+- Reduced cognitive complexity across `src/cli.ts`, `src/context-cost.ts`, and
+  `src/host-names.ts` by extracting focused helpers; simplified `src/mcp-file.ts`
+  and `src/model.ts`.
+- Cleaned up UI host/client and test code quality alerts (`Set.has`, `Readonly`
+  props, `.at(-1)`, `TypeError`, `String.raw`, `replaceAll`, and explicit
+  isolated `McpClientHost` identity assertion in `test/test-registry-context.mjs`).
+
 ## [0.14.0] - 2026-12-23
 
 ### Changed
@@ -1345,7 +1367,8 @@ carry an explicit `type`.
 Security note: `stdio` lines in `.dsh/mcp.yml` spawn their `command` inside the dsh host
 process, so project files are executable-code carriers — add them only in trusted projects.
 
-[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.0...HEAD
+[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.11.1...v0.12.0
