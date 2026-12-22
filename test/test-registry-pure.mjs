@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
+import { hostServerNames } from "../lib/host-names.js";
 import { mergeSourcedRows, planProjectChanges, profileNameFromConfigPath } from "../lib/registry.js";
 import { createReporter } from "./helpers/registry-harness.mjs";
 
 const { pass, report } = createReporter("PROJECT REGISTRY PURE");
+
+{
+  const row = { name: "@deepseek-ai/dsh-mcp-client", config: { serverName: "static" } };
+  const loader = { entries: () => [{ options: { config: { patches: [{ insert: [row] }] } } }] };
+  const names = (services) => hostServerNames({ get: (name) => services[name] });
+  assert.deepEqual(names({ loader }), ["static"]);
+  const mcpManager = { list: () => [{ name: "native" }, { name: "static" }, { name: "closing", configured: false }] };
+  assert.deepEqual(names({ loader, mcpManager }), ["closing", "native", "static"]);
+  assert.deepEqual(names({ mcpManager }), ["closing", "native", "static"]);
+  pass("native manager names are reserved independently of static client patches");
+}
 
 // 纯函数：profile 名解析、跨来源同服务去重、连接字段变更规划。
 // ── profile 名解析（纯函数，宿主内部路径形态）──────────────────────────────

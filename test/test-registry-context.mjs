@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Context } from "@deepseek-ai/cordis";
+import { McpClientHost } from "@deepseek-ai/dsh-mcp-client";
 import { ProjectMcpRegistry, projectMcpFile } from "../lib/registry.js";
 import { bindProjectMcpService } from "../lib/service.js";
 import { extractManagedRows, writeManagedRows } from "../lib/mcp-file.js";
@@ -366,6 +368,9 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     // 还没有请求头（刚恢复的会话）按原生口径估算，首次请求后自我纠正。
     agentPtc.session.requestHeader = () => undefined;
     assert.equal(registrySel.contextCost().unsupported, undefined, "no header yet falls back to native estimate");
+    agentPtc.ctx.tools.getAll = (scope) => scope === agentPtc ? [{ name: "run_code" }] : [];
+    assert.equal(registrySel.contextCost().unsupported, "code-mode", "a scoped PTC root is recognized before the first request");
+    assert.equal(registrySel.resultCost().unsupported, "code-mode");
 
     for (const disposer of ctxSel.disposers) {
       const cleanup = disposer();
@@ -375,6 +380,83 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
   } finally {
     process.chdir(savedCwdSel);
     await rmRetry(dirSel);
+  }
+}
+
+// 真 Cordis 4.2：根只给 run_code 时，经隔离 mountContext + 独立 McpClientHost 挂载的
+// 子实例仍能跟踪完整注册/注销并维持跨工作区与多级子代理隔离。
+{
+  const dir = await mkdtemp(join(tmpdir(), "dsh-mcp-ptc-"));
+  const saved = process.cwd();
+  process.chdir(dir);
+  const ctx = new Context();
+  const active = new Set();
+  const owner = fakeAgent("owner", dir);
+  const outsider = fakeAgent("outsider", join(dir, "other"));
+  await mkdir(join(dir, "other"));
+  const toolName = "mcp__tracked__read";
+  let rootSelected = true;
+  const childOf = (id, parentSession, origin = "subagent") => {
+    const agent = fakeAgent(id);
+    agent.session.header = { origin, parentSession };
+    return agent;
+  };
+  const agents = [childOf("grandchild", "middle"), childOf("middle", outsider.id),
+    childOf("orphan"), childOf("missing", "absent"), childOf("a", "b"), childOf("b", "a"),
+    childOf("fork", outsider.id, "fork"), owner, outsider];
+  ctx.provide("agents", { list: () => agents });
+  ctx.provide("tools", {
+    getAll: () => {
+      if (!rootSelected) throw new Error("no selected root");
+      return [{ name: "run_code" }];
+    },
+    register(tool) {
+      if (tool.name === "mcp__tracked__fail") throw new Error("registration rejected");
+      active.add(tool.name);
+      ctx.emit("tools/change");
+      return () => { active.delete(tool.name); ctx.emit("tools/change"); };
+    }
+  });
+  // Simulate Desktop's existing root mcpClientHost to verify isolation.
+  new McpClientHost(ctx);
+  let registry;
+  const plugin = ctx.plugin({ inject: ["tools", "agents"], apply(inner) {
+    registry = new ProjectMcpRegistry(inner, {
+      createMcpHost: (hostCtx) => new McpClientHost(hostCtx),
+      globalNames: async () => ["tracked"],
+      userLayerPaths: { mcpYml: join(dir, "home.yml"), mcpJson: join(dir, "home.json"), profilesDir: join(dir, "profiles") }
+    });
+  } });
+  try {
+    await plugin.await();
+    await registry.reconcileNow();
+    registry.projectMountGroups = () => [{ projectRoot: dir, effectiveNames: ["tracked"] }];
+    const child = registry.mountContext.plugin({ inject: ["tools"], apply(inner) {
+      inner.effect(function* () { yield inner.tools.register({ name: toolName }); });
+    } });
+    await child.await();
+    assert.ok(active.has(toolName));
+    assert.deepEqual(outsider.denies.at(-1), [toolName]);
+    assert.equal(owner.denies.length, 0);
+    for (const agent of agents.slice(0, 6)) assert.deepEqual(agent.denies.at(-1), [toolName], agent.id);
+    const projects = registry.agentProjects;
+    assert.ok(projects.has(outsider.id));
+    assert.equal(projects.get("grandchild"), projects.get(outsider.id));
+    assert.equal(projects.get("fork"), projects.get(owner.id));
+    for (const id of ["orphan", "missing", "a", "b"]) assert.equal(projects.has(id), false, id);
+    pass("cold start follows nested subagents but not forks, missing parents or cycles");
+    assert.ok(registry.registeredToolIds().includes(toolName));
+    rootSelected = false;
+    assert.throws(() => registry.mountContext.tools.register({ name: "mcp__tracked__fail" }), /registration rejected/);
+    assert.deepEqual(registry.registeredToolIds(), [toolName]);
+    await child.dispose();
+    assert.equal(active.size, 0);
+    assert.ok(!registry.registeredToolIds().includes("mcp__tracked__read"));
+    pass("Cordis 4.2 routes child registrations through the tracked tools service under a PTC root");
+  } finally {
+    await plugin.dispose();
+    process.chdir(saved);
+    await rmRetry(dir);
   }
 }
 
