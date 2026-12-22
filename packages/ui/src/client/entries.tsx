@@ -1,5 +1,5 @@
 /** Entry shells: the sidebar row glyph, the page it opens, and the settings section. */
-import { Button, IconChevronLeftOutlineMedium, IconDatabaseOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, IconChevronLeftOutlineMedium, IconDatabaseOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import { McpPanel } from "./McpPanel.tsx";
 import type { McpUiLocaleKey } from "./locales.ts";
 
@@ -7,7 +7,7 @@ export interface McpEntryProps {
   readonly t: (key: McpUiLocaleKey, params?: Record<string, unknown>) => string;
 }
 
-/** The sidebar page also receives the navigation command; the settings entries do not. */
+/** The sidebar page also receives the navigation command; the settings section does not. */
 export interface McpSidebarPageProps extends McpEntryProps {
   /** Select the conversation surface without changing the current session. */
   readonly onBack?: () => void;

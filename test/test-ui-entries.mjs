@@ -36,7 +36,7 @@ test("entry flags default to visible and ignore non-boolean values", () => {
   assert.deepEqual(entryFlagsFrom(undefined), DEFAULT_ENTRY_FLAGS);
   assert.deepEqual(entryFlagsFrom({ sidebar: false }), { sidebar: false, settingsSection: true });
   assert.deepEqual(entryFlagsFrom({ sidebar: "no", settingsSection: 0 }), DEFAULT_ENTRY_FLAGS);
-  assert.deepEqual(entryFlagsFrom({ sidebar: false, settingsSection: false }), { sidebar: false, settingsSection: false });
+  assert.deepEqual(entryFlagsFrom({ sidebar: false, settingsSection: false, settingsTab: true }), { sidebar: false, settingsSection: false });
 });
 
 test("only a ready snapshot contributes a value", () => {
@@ -199,7 +199,6 @@ test("entry copy exists in both languages", () => {
   assert.equal(zh.entriesDialogTitle, "MCP 管理页入口设置");
   assert.equal(zh.entriesSidebar, "主页左侧栏");
   assert.equal(zh.entriesSettingsSection, "设置页左侧栏");
-  assert.equal(zh.entriesSettingsTab, "设置页「内置插件」标签页");
   assert.equal(zh.entriesDone, "完成");
   assert.equal(zh.entriesReadOnly, "当前页面没有修改权限。");
   assert.equal(zh.entriesWriteFailed, "保存失败，请重试。");

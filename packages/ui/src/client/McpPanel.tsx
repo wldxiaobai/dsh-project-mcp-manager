@@ -1,7 +1,7 @@
-/** MCP settings tab: layers, activation, delete, and per-tool switches. */
+/** MCP panel: layers, activation, delete, and per-tool switches. */
 
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
-import { Button, IconChevronDownOutlineRegular, IconFolderCloseRegular, IconInfoOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, IconWarningOutlineRegular, Input, Menu, Modal, SegmentedControl, StateDot, Switch, Tag, Tooltip } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, IconChevronDownOutlineRegular, IconFolderCloseRegular, IconInfoOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, IconWarningOutlineRegular, Input, Menu, Modal, SegmentedControl, StateDot, Switch, Tag, Tooltip } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import {
   MCP_UI_ADD_PATH,
   MCP_UI_EVENTS_PATH,
@@ -25,7 +25,6 @@ import { displayHomePath, profileNameFromFile, serverActionsOpen } from "./displ
 import { parsePastedConfig, type PasteConfigFailure } from "./paste-config.ts";
 import { addPathForTarget, badgeTone, confirmationDisplay, emptyDraft, partitionRows, profileEnd, trustChrome, validateAddDraft, type AddDraft, type AddScope } from "./panel-helpers.ts";
 import { contextCostView, formatTokenCount, orderWorkspaceGroups, resultCostView, workspaceGroupMarker, workspaceHeader, type ContextCostView, type ResultCostView, type WorkspaceGroupMarker } from "./workspace.ts";
-import { PANEL_CSS } from "./style.ts";
 
 export interface McpPanelProps {
   t: (key: McpUiLocaleKey, params?: Record<string, unknown>) => string;
@@ -760,7 +759,8 @@ function TrustNotice({ busy, onTrust, t }: {
   );
 }
 
-/** 「当前工作区」抬头：名称、路径、计数与范围说明。三个入口都渲染同一个面板，因此都带上这一块。 */function WorkspaceHeader({ activeProject, activeProjectKey, servers, contextCost, resultCost, t }: {
+/** 「当前工作区」抬头：名称、路径、计数与范围说明。两个入口都渲染同一个面板，因此都带上这一块。 */
+function WorkspaceHeader({ activeProject, activeProjectKey, servers, contextCost, resultCost, t }: {
   readonly activeProject: string | null;
   readonly activeProjectKey: string | null;
   readonly servers: McpUiServer[];
@@ -980,17 +980,6 @@ function ServerCard({ server, busy, locked, t, homeDir, onToggle, onRemove, onTo
       </div>
     </article>
   );
-}
-
-export function installPanelStyle(): void {
-  if (typeof document === "undefined") return;
-  let tag = document.getElementById("dsh-project-mcp-ui");
-  if (tag === null) {
-    tag = document.createElement("style");
-    tag.id = "dsh-project-mcp-ui";
-    document.head.appendChild(tag);
-  }
-  if (tag.textContent !== PANEL_CSS) tag.textContent = PANEL_CSS;
 }
 
 /** Layout is inline because the dialog is portaled and its flex column shrinks children.

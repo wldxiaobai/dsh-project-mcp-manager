@@ -49,6 +49,7 @@ try {
 assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, "window"), windowDescriptor,
   "the browser global shim must not leak beyond bundle loading");
 assert.equal(definition?.id, "dsh-project-mcp-ui", "the bundle declares its module identity");
+assert.match(definition.meta().stylesheets["src/client/style.ts"].text(), /\.dsh-mcp-ui\s*\{/, "the renderer receives the panel stylesheet");
 
 const stub = () => null;
 // Components are never rendered here; named imports only need to resolve.
@@ -56,7 +57,7 @@ const primitives = new Proxy({}, { get: () => stub });
 const client = definition.factory((id) => {
   if (id === "react") return react;
   if (id === "react/jsx-runtime") return jsxRuntime;
-  if (id === "@deepseek-ai/dsh-client-ui-primitives") return primitives;
+  if (id === "@deepseek-ai/dsh-client-ui-primitives/client") return primitives;
   throw new Error("unexpected external module: " + id);
 });
 assert.deepEqual(client.inject, ["slots", "locale", "layout", "configForms"]);
@@ -84,7 +85,8 @@ function harness(initialValue = {}) {
   };
 
   const slots = {
-    inject(_name, effect) {
+    inject(name, effect) {
+      assert.notEqual(name, "settings.plugins.tab", "the removed tab must never be requested");
       const dispose = effect();
       let done = false;
       return () => {
@@ -232,7 +234,7 @@ const ALL_KEYS = [
 {
   const h = harness();
   client.apply(h.ctx);
-  h.setValue({ sidebar: false, settingsSection: false });
+  h.setValue({ sidebar: false, settingsSection: false, settingsTab: true });
   assert.deepEqual(keys(h.entries), ["plugins.bundle.config:dsh-project-mcp-manager", "settings.general.item:mcp-entries"], "both config rows always survive");
   h.setValue({ sidebar: true, settingsSection: true });
   assert.deepEqual(keys(h.entries), ALL_KEYS, "entries come back without a reload");

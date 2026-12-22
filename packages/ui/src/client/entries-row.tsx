@@ -1,6 +1,6 @@
-/** 设置 → 通用 与插件管理页共用的一行：三个入口的显隐开关。弹窗里是草稿，点「完成」一次提交。 */
+/** 设置 → 通用 与插件管理页共用的一行：两个入口的显隐开关。弹窗里是草稿，点「完成」一次提交。 */
 import { useState } from "react";
-import { Button, Checkbox, IconWarningOutlineRegular, Modal } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, Checkbox, IconWarningOutlineRegular, Modal } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import {
   entriesReadOnly,
   entriesReadOnlyNote,
