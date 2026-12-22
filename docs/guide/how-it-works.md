@@ -9,8 +9,10 @@ English | [中文](how-it-works.zh.md)
   containing `.git` as the project root (falls back to the directory itself
   when there is no `.git`).
 - **Mounting**: each `(project, serverName)` pair in the project layers mounts
-  one `@deepseek-ai/dsh-mcp-client` instance (`ctx.plugin`) on the host ctx and
-  registers it into the global tool layer; multiple sessions inside the same
+  one `@deepseek-ai/dsh-mcp-client` instance through an isolated
+  `McpClientHost` and registers it into the host tool layer (tracking every
+  owned `tools.register` so cross-workspace isolation stays intact even under a
+  PTC root or before a root is selected); multiple sessions inside the same
   project share a single connection. At startup, restored sessions and the
   process start directory supply the initial workspaces. Workspaces with MCP
   configuration stay mounted once discovered. Session focus updates the settings
@@ -68,8 +70,9 @@ English | [中文](how-it-works.zh.md)
   a project, and `tools.restrict({ deny })` is applied to that agent to deny
   every project server except those of the session's own project, plus the
   global servers suppressed by the project's own rows; a session without a cwd
-  falls back to the owner project (subagents), then to the project containing
-  the dsh process cwd. The same scope filters server instructions and resource
+  follows `parentSession` for subagents (denying project tools on broken chains
+  or cycles instead of borrowing the host cwd) and falls back to the dsh process
+  cwd only for non-subagent sessions. The same scope filters server instructions and resource
   discovery, and resource calls are checked per session. Tool restrictions are
   released when the session is destroyed.
 - **Context cost**: `contextCost()` prices the MCP tool definitions visible to
