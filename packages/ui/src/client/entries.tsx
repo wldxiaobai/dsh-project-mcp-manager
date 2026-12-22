@@ -14,7 +14,7 @@ export interface McpSidebarPageProps extends McpEntryProps {
 }
 
 /** The sidebar row's glyph; the shell asks for the square edge and reads the active state itself. */
-export function McpPanelIcon({ size }: { size?: number }) {
+export function McpPanelIcon({ size }: Readonly<{ size?: number }>) {
   return <IconDatabaseOutlineRegular size={size ?? 16} />;
 }
 

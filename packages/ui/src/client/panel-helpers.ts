@@ -18,7 +18,7 @@ export interface AddDraft {
 }
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
-const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const ENV_KEY_RE = /^[A-Za-z_]\w*$/;
 
 export type AddValidationError =
   | { readonly kind: "target" }

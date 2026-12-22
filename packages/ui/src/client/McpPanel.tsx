@@ -27,7 +27,7 @@ import { addPathForTarget, badgeTone, confirmationDisplay, emptyDraft, partition
 import { contextCostView, formatTokenCount, orderWorkspaceGroups, resultCostView, workspaceGroupMarker, workspaceHeader, type ContextCostView, type ResultCostView, type WorkspaceGroupMarker } from "./workspace.ts";
 
 export interface McpPanelProps {
-  t: (key: McpUiLocaleKey, params?: Record<string, unknown>) => string;
+  readonly t: (key: McpUiLocaleKey, params?: Record<string, unknown>) => string;
 }
 
 type Pending =
@@ -78,7 +78,7 @@ async function post(path: string, body: Record<string, unknown>): Promise<McpUiR
 
 function fileName(path: string): string {
   const parts = path.split(/[/\\]/);
-  return parts[parts.length - 1] ?? path;
+  return parts.at(-1) ?? path;
 }
 
 type StatusTone = "running" | "waiting" | "starting" | "error" | "off";
@@ -224,7 +224,7 @@ export function McpPanel({ t }: McpPanelProps) {
           throw new Error(`响应不是 JSON：${text.slice(0, 400) || "空"}（${MCP_UI_STATE_PATH}）`);
         }
         if (!Array.isArray(payload.servers) || !Array.isArray(payload.openTargets) || !Array.isArray(payload.writeTargets)) {
-          throw new Error(`响应缺少 servers/openTargets/writeTargets：${text.slice(0, 400)}`);
+          throw new TypeError(`响应缺少 servers/openTargets/writeTargets：${text.slice(0, 400)}`);
         }
         if (loadSeq.current !== seq) return;
         setState(payload);
