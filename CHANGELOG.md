@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-23
+
+Versioned together with `dsh-project-mcp-ui` 0.13.1 on the DSH `0.2` support
+line (`support/0.2`, `engines.dsh: "^0.2.2-rc.1"`). This source version and Git
+tag do not imply that either package has been published to npm.
+
 ### Added
 
 - Opt-in workspace trust gate for the project layer. With
@@ -16,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carriers, so this keeps a freshly cloned repository from spawning commands as
   soon as dsh discovers it. The default stays `inherit` (mount everywhere), so
   existing installations and CI jobs are unaffected.
+  Contributed by [@m0nstrum](https://github.com/m0nstrum) in
+  [#36](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/36).
 - `dsh-mcp trust [dir]`, `dsh-mcp untrust [dir]`, and `dsh-mcp trusted` manage
   the `$DSH_HOME/mcp-trust.json` store; `dsh-mcp status` reports it. The MCP
   Manager shows a notice with a **Trust workspace** button for an untrusted
@@ -42,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `dsh-mcp status` reports `DSH_MCP_PROJECT_TRUST` when it is set. `dsh-mcp
   untrust` writes the workspace diagnostic itself, and does not claim success
   for a root that was not in the store.
+- Added a DSH `0.2` version-compatibility CI workflow (`.github/workflows/dsh-compat.yml`)
+  for the `support/0.2` branch to guard the dependency line and TypeScript boundary.
 
 ## [0.13.0] - 2026-11-12
 
@@ -1302,7 +1312,8 @@ carry an explicit `type`.
 Security note: `stdio` lines in `.dsh/mcp.yml` spawn their `command` inside the dsh host
 process, so project files are executable-code carriers — add them only in trusted projects.
 
-[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.13.0...HEAD
+[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.11.0...v0.11.1
