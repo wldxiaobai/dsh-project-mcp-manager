@@ -1,5 +1,5 @@
 /**
- * 三个入口与「设置 → 通用」那一行的注册描述。组件由调用方提供，这里只出
+ * 两个入口与两处显隐设置行的注册描述。组件由调用方提供，这里只出
  * 槽位、键、顺序与注入面，方便用假组件在 Node 里验证接线。
  */
 import { backToWorkspace, type PanelNavigator } from "./entries-controller.ts";
@@ -8,7 +8,7 @@ import type { McpUiLocaleKey } from "./locales.ts";
 
 /** 页面与设置分区共用的 id；主页侧栏行和它打开的 `main` 页面也共用。 */
 export const PANEL_ID = "project-mcp";
-/** 设置 → 通用 那一行的 id；它不属于三个入口，始终存在。 */
+/** 设置 → 通用 那一行的 id；它不属于两个入口，始终存在。 */
 export const ENTRIES_ROW_ID = "mcp-entries";
 /** manager bundle 的包名，同时是插件管理页 bundle 配置项的 key。 */
 export const MANAGER_BUNDLE = "dsh-project-mcp-manager";
@@ -39,8 +39,6 @@ export interface EntryRegistrations {
   readonly settingsSection: object;
   /** 设置页左侧栏图标，id 与分区相同。 */
   readonly settingsSectionIcon: object;
-  /** 设置 → 插件 里的旧标签页。 */
-  readonly settingsTab: object;
   /** 设置 → 通用 里的入口开关行。 */
   readonly generalRow: object;
   /** 插件管理页 → dsh-project-mcp-manager 页面里的入口开关行。 */
@@ -73,13 +71,6 @@ export function entryRegistrations(t: Translate, deps: EntriesRegistryDeps): Ent
     settingsSectionIcon: {
       name: "settings.section.icon",
       id: PANEL_ID,
-      locale: NS
-    },
-    settingsTab: {
-      name: "settings.plugins.tab",
-      id: "projectMcp",
-      order: 30,
-      label: () => t("tab"),
       locale: NS
     },
     generalRow: {

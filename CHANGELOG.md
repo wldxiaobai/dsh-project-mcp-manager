@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Adapted the plugin to the DSH **0.3** line (`engines.dsh: "^0.3.0-rc.1"`,
+  locked against `0.3.0-rc.4` / Cordis `~4.2.1` / Schemastery `~3.20.1` /
+  React 19) without changing the `projectMcp` service surface, project trust
+  checks, session isolation, or configuration format. Server instances mount
+  through an isolated `McpClientHost` below the plugin's tracked tool context
+  instead of `ctx.plugin(mcp-client, …)` or colliding with Desktop's root
+  `mcpClientHost`, and tool inspection reads `tools.getAll()` with a
+  `tools.schemas()` fallback. Contributed by
+  [@m0nstrum](https://github.com/m0nstrum) in
+  [#38](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/38) and
+  refined for PTC/root isolation, official `mcpManager` name reservation, and
+  `0.3.0-rc.4`.
+- Tracked `tools.register` calls from plugin-mounted Eager/Lazy servers in an
+  isolated `mountContext`, preserving cross-workspace `tools.restrict({ deny })`,
+  per-tool toggles, and budget checks even when the active 0.3 tool root is PTC
+  (`run_code` only) or unloaded.
+- Health and budget inspection treat an unloaded 0.3 tool root and a
+  PTC-only program-entry view as **unobservable**, not as zero MCP tools, so a
+  working Eager server is not remounted or hidden just because its root cannot
+  list registrations. When available, the connection status handle's
+  root-independent `toolCount` drives health and displayed counts; budget bytes
+  are skipped for unobservable roots.
+- Reserved server names held by the official `@deepseek-ai/dsh-mcp-manager`
+  (`ctx.mcpManager.list()`) alongside static Cordis patches, reconciling when
+  `mcp-manager/status` changes the reserved set.
+- Tightened subagent project resolution to walk `parentSession` only for
+  `origin === "subagent"` sessions, denying project tools on broken chains or
+  cycles instead of falling back to the host process cwd; detected PTC roots
+  from scoped `tools.getAll()` before the first model request.
+- The MCP Manager page now has two entries: the main sidebar and the Settings
+  sidebar. The removed `settings.plugins.tab` slot and the
+  `@deepseek-ai/dsh-client-ui-settings-plugins` package are no longer used. The
+  General row keeps its `sidebar` and `settingsSection` switches.
+- Migrated the UI client bundle to `<package>/client` imports, React 19 types,
+  and renderer-managed `meta().stylesheets` instead of inserting a manual
+  `<style>` tag.
+
 ### Added
 
 - Opt-in workspace trust gate for the project layer. With
@@ -16,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carriers, so this keeps a freshly cloned repository from spawning commands as
   soon as dsh discovers it. The default stays `inherit` (mount everywhere), so
   existing installations and CI jobs are unaffected.
+  Contributed by [@m0nstrum](https://github.com/m0nstrum) in
+  [#36](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/36).
 - `dsh-mcp trust [dir]`, `dsh-mcp untrust [dir]`, and `dsh-mcp trusted` manage
   the `$DSH_HOME/mcp-trust.json` store; `dsh-mcp status` reports it. The MCP
   Manager shows a notice with a **Trust workspace** button for an untrusted

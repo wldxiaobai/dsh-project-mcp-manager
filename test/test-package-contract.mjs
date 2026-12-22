@@ -47,13 +47,13 @@ for (const [index, source] of builtSources.entries()) {
 }
 // Slot registrations are exercised behaviourally by test-ui-client-wiring.mjs
 // against the built browser module; only package metadata belongs here.
-assert.ok(ui.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-settings-plugins"), "the settings tab needs the slot package loaded first");
+assert.ok(!ui.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-settings-plugins"), "the removed 0.2 settings-tab package must not be injected");
 assert.ok(ui.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-sidebar"), "the sidebar row needs the panel slot package loaded first");
 assert.ok(ui.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-settings"), "the settings entries need the settings slot package loaded first");
 assert.ok(ui.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-layout"), "the back button needs the layout service package loaded first");
 assert.ok(ui.dependencies["@deepseek-ai/schemastery"] !== undefined, "the host half declares the settings schema dependency");
 const host = await readFile(new URL("../packages/ui/lib/index.js", import.meta.url), "utf8");
-for (const field of ["sidebar", "settingsSection", "settingsTab"]) {
+for (const field of ["sidebar", "settingsSection"]) {
   assert.ok(host.includes(field), `UI Config must declare the ${field} entry`);
 }
 
@@ -90,4 +90,7 @@ for (const { name, direct, nested } of lazyMetadata) {
   assert.equal(nested.version, direct.version, `${name} must not drift between Eager and Lazy`);
   console.log(`PASS  ${name} stays exact at ${direct.version} for Eager and Lazy`);
 }
+assert.match(root.engines.dsh, /^\^0\.3\./, "the dev port targets the DSH 0.3 line");
+assert.match(ui.engines.dsh, /^\^0\.3\./, "the UI targets the same DSH line");
+assert.equal(ui.version, root.version, "manager and UI remain version-locked");
 console.log("PASS  default bundle ships loader and same-version UI components with built artifacts");

@@ -3,7 +3,7 @@
  *
  * 两份口径：
  * - 工具定义：输入是某个会话可见的工具 schema（`agent.ctx` 视角的
- *   `tools.schemas()`，已经过本插件的 deny 与条目 allow/deny）。统计
+ *   `tools.getAll(agent)`，已经过本插件的 deny 与条目 allow/deny）。统计
  *   `mcp__<生效名>__<工具>` 及可见的三个 Lazy 代理，按
  *   `ceil(JSON.stringify(tools).length / 4) + 4` 计价。
  * - 工具调用结果：输入是会话当前模型可见的消息（`session.deriveMessages()`），
@@ -18,6 +18,7 @@
  * 明确显示「无法估算」，而不是给出误导性的零或按原生口径硬算。
  */
 
+import { schemaToolId as toolNameOf } from "./status.js";
 import { LAZY_PROXY_GROUP_NAME, isLazyToolName } from "./lazy/tool-names.js";
 
 export const MCP_TOOL_PREFIX = "mcp__";
@@ -93,12 +94,6 @@ function byEstimatedSize(a: { name: string; estTokens: number }, b: { name: stri
   if (a.estTokens !== b.estTokens) return b.estTokens - a.estTokens;
   if (a.name === b.name) return 0;
   return a.name < b.name ? -1 : 1;
-}
-
-function toolNameOf(schema: any): string {
-  if (typeof schema?.name === "string") return schema.name;
-  if (typeof schema?.id === "string") return schema.id;
-  return "";
 }
 
 /**

@@ -47,7 +47,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { access, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { Context } from "@deepseek-ai/cordis";
-import * as mcpClient from "@deepseek-ai/dsh-mcp-client";
 import { PROJECT_MCP_UPDATED_EVENT } from "./service.js";
 import { extractManagedRows, readPatchFile, updateManagedRows, withPatchLock, MCP_PLUGIN_NAME, type PatchRow } from "./mcp-file.js";
 import {
@@ -99,7 +98,7 @@ import {
   type McpScopeInfo,
   type McpServerView
 } from "./model.js";
-import { mcpToolBudgetStats, mcpToolCount, parseToolBudgetWarn, schemaToolId } from "./status.js";
+import { listedToolDefinitions, mcpToolBudgetStats, mcpToolCount, parseToolBudgetWarn, schemaToolId } from "./status.js";
 import {
   emptyTrustDocument,
   isTrustedIn,
@@ -190,7 +189,7 @@ interface McpPromptPresentation {
 function filterMcpPrompt<T extends McpPromptPresentation>(prompt: T, hidden: Set<string>): T {
   if (hidden.size === 0) return prompt;
   const sections = prompt.sections.flatMap((section) => {
-    if (section.name.startsWith("mcp:") && hidden.has(section.name.slice(4))) return [];
+    if (section.name.startsWith("mcp:") && hidden.has(section.name.split(":")[1])) return [];
     if (section.name !== "mcp-resource-servers") return [section];
 
     // The host resource section ends with a JSON array of effective server names.
@@ -218,7 +217,7 @@ function protectionNoticeText(attempts: number, retryLimit: number): string {
   return [
     "## MCP protection state",
     "",
-    "Applying this session's MCP tool-visibility filter failed (the host rejected the restriction, e.g. a tool-name registration race), so all mcp__* tools are temporarily denied for this session to prevent cross-workspace access. Lazy proxies (mcp_search / mcp_describe / mcp_call), if present, keep their own per-session checks.",
+    "Applying this session's MCP tool-visibility filter failed (the host rejected the restriction, e.g. a registry conflict), so all mcp__* tools are temporarily denied for this session to prevent cross-workspace access. Lazy proxies (mcp_search / mcp_describe / mcp_call), if present, keep their own per-session checks.",
     recovery,
     "Do not call mcp__* tools while this notice is present, and tell the user about this state if MCP tools are needed."
   ].join("\n");
@@ -235,7 +234,10 @@ export interface ProjectServerState {
   row: PatchRow;
   /** 行来源（遮蔽优先序见模块注释）；旧调用方可缺省。 */
   source?: McpRowSource;
-  fiber?: any;
+  /** 0.3 McpClientHost instance (ready/dispose); replaced the 0.2 ctx.plugin fiber. */
+  instance?: any;
+  /** 0.3 connection status handle; its connected toolCount is root-independent. */
+  status?: any;
   lazy?: LazyConnections;
   phase: ProjectServerPhase;
   error?: string;
@@ -310,6 +312,10 @@ export interface ProjectMcpRegistryOptions {
    * `$DSH_HOME/mcp-trust.json` 里记录的 workspace，其余连文件都不读。
    */
   projectTrust?: ProjectTrustMode;
+  /** 0.3 MCP client host (created by the plugin entry); mounts/disposes server instances. */
+  mcpHost?: any;
+  /** 由 registry 在其隔离后的 mountContext 上构造 McpClientHost（含 tools 注册追踪与 mcpClientHost 隔离）。 */
+  createMcpHost?: (hostCtx: any) => any;
 }
 
 interface ProjectEntry {
@@ -929,6 +935,7 @@ function inputFromAddDraft(source: McpRowSource, draft: McpAddDraft): unknown {
 export class ProjectMcpRegistry {
   private readonly ctx: any;
   private readonly providers: ProjectMcpRegistryOptions;
+  private readonly mcpHost: any;
 
   /** projectKey → 项目条目（含已装载服务器）。 */
   private readonly projects = new Map<string, ProjectEntry>();
@@ -1060,6 +1067,15 @@ export class ProjectMcpRegistry {
   /** 生效名 → 尚未结束的 fiber.dispose。同名重挂必须等它落地，避免预留被晚到的 dispose 清掉。 */
   private readonly nameRelease = new Map<string, Promise<void>>();
   private disposeLazyTools?: () => void;
+  private readonly mountContext: any;
+  // PTC 根只暴露 run_code，未选根时 getAll() 还会抛错；隔离、预算与管理工具列表不能只依赖模型入口。
+  private readonly registrations = new Set<any>();
+  private readonly catalogue = { tools: { getAll: () => {
+    const definitions = new Map<string, any>();
+    for (const tool of listedToolDefinitions(this.ctx)) definitions.set(schemaToolId(tool), tool);
+    for (const tool of this.registrations) definitions.set(schemaToolId(tool), tool);
+    return [...definitions.values()];
+  } } };
   private readonly closedLazySessions = new WeakSet<object>();
   /** 上一次推送的 MCP 上下文占用签名（工具定义 + 调用结果）；只在真正变化时补发。 */
   private lastContextUsageSignature = "";
@@ -1070,7 +1086,40 @@ export class ProjectMcpRegistry {
 
   constructor(ctx: any, providers: ProjectMcpRegistryOptions) {
     this.ctx = ctx;
+    this.mountContext = typeof ctx?.isolate === "function" ? ctx.isolate("tools") : ctx;
+    if (this.mountContext !== ctx) {
+      // 只给本插件的 MCP 子实例提供注册入口，不替换宿主服务。先记目录，再转发：
+      // register 同步触发 tools/change，此时其他工作区必须已能展开 deny。
+      this.mountContext.provide("tools", {
+        register: (definition: any) => {
+          this.registrations.add(definition);
+          try {
+            const unregister = ctx.tools.register(definition);
+            return () => {
+              this.registrations.delete(definition);
+              unregister();
+            };
+          } catch (error) {
+            this.registrations.delete(definition);
+            throw error;
+          }
+        }
+      });
+    }
     this.providers = providers;
+    // 隔离 mcpClientHost：避免在 Desktop/Web 下与官方 McpServerManager 冲突，
+    // 同时保留 mountContext 对 tools.register 的完整追踪。
+    if (providers.mcpHost !== undefined) {
+      this.mcpHost = providers.mcpHost;
+    } else if (typeof providers.createMcpHost === "function") {
+      const hostCtx = typeof this.mountContext?.isolate === "function"
+        ? this.mountContext.isolate("mcpClientHost")
+        : this.mountContext;
+      this.mcpHost = providers.createMcpHost(hostCtx);
+    } else {
+      this.mcpHost = this.ctx?.mcpHost;
+    }
+    if (this.mcpHost === undefined) throw new Error("ProjectMcpRegistry requires an McpClientHost");
     this.projectTrustMode = providers.projectTrust ?? "inherit";
 
     // dsh 0.2 的 agent/created 带 source（startup|resume|clear|compact），覆盖原 session-start 的补扫。
@@ -1199,7 +1248,7 @@ export class ProjectMcpRegistry {
     if (this.userWatcher !== undefined) void this.userWatcher.close().catch(() => {});
     this.disposeRestrictions();
     this.disposeLazyTools?.();
-    this.disposeMountedFibers();
+    this.disposeMountedInstances();
     this.suppressedGlobals.clear();
   }
 
@@ -1214,21 +1263,21 @@ export class ProjectMcpRegistry {
     this.restrictions.clear();
   }
 
-  private disposeServerFibers(servers: Map<string, ProjectServerState>): void {
+  private disposeServerInstances(servers: Map<string, ProjectServerState>): void {
     for (const state of servers.values()) {
       void state.lazy?.dispose();
       try {
-        state.fiber?.dispose();
+        state.instance?.dispose();
       } catch {
         // fiber 随插件 ctx 一并销毁
       }
     }
   }
 
-  private disposeMountedFibers(): void {
-    for (const entry of this.projects.values()) this.disposeServerFibers(entry.servers);
+  private disposeMountedInstances(): void {
+    for (const entry of this.projects.values()) this.disposeServerInstances(entry.servers);
     this.projects.clear();
-    this.disposeServerFibers(this.globalServers);
+    this.disposeServerInstances(this.globalServers);
     this.globalServers.clear();
   }
 
@@ -1450,14 +1499,14 @@ export class ProjectMcpRegistry {
     return true;
   }
 
-  /** 把 fiber.dispose 串到该生效名的释放链上。后一次同名挂载会等到整条链结束。 */
-  private releaseFiber(state: ProjectServerState): void {
+  /** 0.3 McpClientHost instance disposal; retains the per-name release ordering. */
+  private releaseInstance(state: ProjectServerState): void {
     const name = state.effectiveName;
     const previous = this.nameRelease.get(name) ?? Promise.resolve();
     const current = previous.then(async () => {
       try {
         await state.lazy?.dispose();
-        await state.fiber?.dispose();
+        await state.instance?.dispose();
       } catch {
         // fiber 已随上下文销毁
       }
@@ -1959,7 +2008,7 @@ export class ProjectMcpRegistry {
       const mounted = this.projects.get(key)?.servers;
       for (const { rawName, row } of entry.rows) {
         const state = mounted?.get(rawName);
-        if (state?.fiber === undefined || row.disabled === true || row.config?.mode === "lazy") continue;
+        if (state?.instance === undefined || row.disabled === true || row.config?.mode === "lazy") continue;
         retained.set(key + "\0" + rawName, state.effectiveName);
       }
     }
@@ -2558,16 +2607,16 @@ export class ProjectMcpRegistry {
       });
       return undefined;
     }
-    let fiber: any;
+    let instance: any;
     try {
-      fiber = this.ctx.plugin(mcpClient as any, built.config);
+      instance = this.mcpHost.mount(built.config as any);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await container.diag({ kind: "plugin-throw", effectiveName, error: message });
       this.ctx.logger.error(`${container.label} "${effectiveName}" 装载失败：${message}`);
       return "plugin-throw";
     }
-    this.trackMount(container, item, effectiveName, fiber);
+    this.trackMount(container, item, effectiveName, instance);
     return undefined;
   }
 
@@ -2611,7 +2660,7 @@ export class ProjectMcpRegistry {
   }
 
   /** 登记装载中状态，并把 fiber 的 settle 结果回写到状态、诊断与会话过滤。 */
-  private trackMount(container: MountContainer, item: DesiredProjectRow, effectiveName: string, fiber: any) {
+  private trackMount(container: MountContainer, item: DesiredProjectRow, effectiveName: string, instance: any) {
     const state: ProjectServerState = {
       projectRoot: container.projectRoot,
       scope: container.scope,
@@ -2619,13 +2668,14 @@ export class ProjectMcpRegistry {
       effectiveName,
       row: item.row,
       source: item.source,
-      fiber,
+      instance,
       phase: "mounting"
     };
     container.servers.set(item.rawName, state);
-    fiber.then(
-      () => {
+    instance.ready.then(
+      (status: any) => {
         if (!container.isCurrent(state)) return;
+        state.status = status;
         state.phase = "active";
         state.error = undefined;
         this.enqueueDiag(container, { kind: "active", effectiveName });
@@ -2667,7 +2717,7 @@ export class ProjectMcpRegistry {
     const state = container.servers.get(rawName);
     if (state === undefined) return;
     state.phase = "unloading";
-    this.releaseFiber(state);
+    this.releaseInstance(state);
     await this.waitForNameRelease(state.effectiveName);
     container.servers.delete(rawName);
   }
@@ -2683,6 +2733,26 @@ export class ProjectMcpRegistry {
     const created: MountHealth = { everHadTools: false, remountCount: 0, nextRemountAt: 0, givenUp: false };
     this.healthByMount.set(key, created);
     return created;
+  }
+
+  /** Root-independent tool count from the 0.3 status handle; undefined when unavailable. */
+  private instanceToolCount(state: ProjectServerState): number | undefined {
+    try {
+      const status = state.status?.current?.();
+      if (status?.state === "connected" && typeof status.toolCount === "number") return status.toolCount;
+    } catch {
+      // status handle unavailable; fall back to the tool face
+    }
+    return undefined;
+  }
+
+  private displayToolCount(state: ProjectServerState): number {
+    return this.instanceToolCount(state) ?? mcpToolCount(this.toolBudgetContext(), state.effectiveName);
+  }
+
+  /** 优先使用追踪到的已注册目录（PTC/未选根下仍可观测），空目录时落回宿主 tools 视图。 */
+  private toolBudgetContext(): any {
+    return this.registrations.size > 0 ? this.catalogue : this.ctx;
   }
 
   /**
@@ -2739,7 +2809,18 @@ export class ProjectMcpRegistry {
     for (const state of snapshotValues(container.servers)) {
       if (this.disposed || !container.isCurrent(state) || state.row.disabled === true) continue;
       const health = this.healthOf(container.key, state.rawName);
-      if (mcpToolCount(this.ctx, state.effectiveName) > 0) {
+      const instanceCount = this.instanceToolCount(state);
+      if (instanceCount !== undefined) {
+        if (instanceCount > 0) {
+          this.recoverMountHealth(health, container.key + "\u0000" + state.rawName);
+          continue;
+        }
+        await this.maybeRemountZeroTools(container, state, health);
+        continue;
+      }
+      const stats = mcpToolBudgetStats(this.toolBudgetContext(), state.effectiveName);
+      if (!stats.observable) continue;
+      if (stats.tools > 0) {
         this.recoverMountHealth(health, container.key + "\u0000" + state.rawName);
         continue;
       }
@@ -2776,7 +2857,8 @@ export class ProjectMcpRegistry {
       const hits: { name: string; tools: number; bytes: number }[] = [];
       for (const state of servers.values()) {
         if (state.phase !== "active") continue;
-        const stats = mcpToolBudgetStats(this.ctx, state.effectiveName);
+        const stats = mcpToolBudgetStats(this.toolBudgetContext(), state.effectiveName);
+        if (!stats.observable) continue;
         const over = stats.tools > budget.maxTools || stats.bytes > budget.maxBytes;
         if (!over) {
           this.warnGated("budget\u0000" + state.effectiveName, "", () => {});
@@ -2823,7 +2905,7 @@ export class ProjectMcpRegistry {
     }
     if (this.disposeLazyTools !== undefined) return;
     try {
-      this.disposeLazyTools = registerLazyTools(this.ctx, async (agent: any) => {
+      this.disposeLazyTools = registerLazyTools(this.mountContext, async (agent: any) => {
         // 同一性比较依赖宿主 agents.list() 返回稳定对象：dsh 的 agents.announce()
         // 要求 agent 先入注册表才派发 agent/created，注册表持有同一实例。若宿主
         // 将来改为返回投影/包装对象，这里会 fail-closed（Lazy 工具报「需要活跃会话」）。
@@ -2946,11 +3028,7 @@ export class ProjectMcpRegistry {
 
   /** 宿主工具层当前注册的全部工具 id；取不到时按空集（本轮不新增限制，下次 sweep 补）。 */
   private registeredToolIds(): string[] {
-    try {
-      return (this.ctx.tools?.schemas?.() ?? []).map((schema: any) => schemaToolId(schema)).filter((id: string) => id !== "");
-    } catch {
-      return [];
-    }
+    return this.catalogue.tools.getAll().map((schema: any) => schemaToolId(schema)).filter((id: string) => id !== "");
   }
 
   private applyRestriction(agent: any, deny: string[]) {
@@ -2971,12 +3049,11 @@ export class ProjectMcpRegistry {
       this.restrictions.set(agent.id, disposer);
       this.clearRestrictionFallback(agent.id);
     } catch (error) {
-      // 未知名（装载未 settle）竞态：保留上一份限制，下一次 sweep 会补上。
+      // 宿主拒绝应用限制：保留上一份限制，下一次 sweep 会补上。
       this.ctx.logger.warn(`会话 ${agent.id} 的项目 MCP 过滤暂未应用：${error instanceof Error ? error.message : String(error)}`);
       // 新会话没有「上一份」可保留：fail-open 会让它在下次成功 sweep 前看见全部
       // 工作区的 MCP（对账链卡在慢 dispose 且无 tools/change 时窗口可任意长）。
-      // 改为 fail-closed：临时 deny 全部已注册 MCP 工具（精确名，不会再触发
-      // unknown-name），下一次成功 sweep 恢复精确可见性。已处于兜底的会话重试
+      // 改为 fail-closed：临时 deny 全部已注册 MCP 工具（精确名），下一次成功 sweep 恢复精确可见性。已处于兜底的会话重试
       // 再失败时同样走这里，续上退避链。兜底自身同步发的 tools/change 由
       // applyingRestrictions 守卫挡住，不会递归。
       if (previous === undefined || this.restrictionFallbacks.has(agent.id)) {
@@ -2987,6 +3064,7 @@ export class ProjectMcpRegistry {
 
   /** Agent scope 可能未声明 tools 依赖，优先经 ctx.get 取。 */
   private agentTools(agent: any): any {
+    if (agent?.ctx === undefined) return undefined;
     return typeof agent.ctx.get === "function" ? agent.ctx.get("tools") : agent.ctx.tools;
   }
 
@@ -3065,34 +3143,28 @@ export class ProjectMcpRegistry {
 
   /**
    * 会话项目 key：会话 cwd 的项目根；子代理无 cwd 时回退 owner 的项目；
-   * 均无时回退 dsh 进程 cwd 所在项目。
+   * 只有非子代理可直接回退进程 cwd。断链或循环不能借用宿主项目。
    */
   private async resolveProject(agent: any): Promise<string | undefined> {
     try {
-      const cwd = agent?.session?.header?.cwd;
-      if (typeof cwd === "string" && cwd !== "") {
-        return projectKeyOf(await findProjectRoot(cwd));
-      }
-    } catch {
-      // 回退 owner
-    }
-    try {
-      for (const candidate of this.liveAgents()) {
-        if (candidate === agent) continue;
-        if (this.ctx.agents?.isOwnedBy?.(agent.id, candidate)) {
-          const own = this.agentProjects.get(candidate.id);
-          if (own !== undefined) return own;
-          const resolved = await this.resolveProject(candidate);
-          if (resolved !== undefined) return resolved;
+      const seen = new Set<string>();
+      let current = agent;
+      while (current && !seen.has(current.id)) {
+        const header = current.session?.header;
+        if (typeof header?.cwd === "string" && header.cwd !== "") {
+          return projectKeyOf(await findProjectRoot(header.cwd));
         }
+        // 普通 fork、side、rewind 也可能有 parentSession，不据此继承。
+        if (header?.origin !== "subagent") {
+          return current === agent ? projectKeyOf(await findProjectRoot(process.cwd())) : undefined;
+        }
+        const parentId = header.parentSession;
+        if (typeof parentId !== "string" || !parentId) return undefined;
+        seen.add(current.id);
+        current = this.liveAgents().find((candidate) => candidate.id === parentId);
       }
     } catch {
-      // 视为无项目
-    }
-    try {
-      return projectKeyOf(await findProjectRoot(process.cwd()));
-    } catch {
-      // 视为无项目
+      // 归属不可确认时不开放项目工具。
     }
     return undefined;
   }
@@ -3155,10 +3227,11 @@ export class ProjectMcpRegistry {
     const id = typeof agent.id === "string" && agent.id !== "" ? agent.id : null;
     const window = contextWindow === undefined ? {} : { contextWindow };
     // 代码模式下定义被渲染进系统提示词，按 schema 估算会失真：明确报无法估算。
-    if (this.isCodeModeAgent(agent)) return mcpContextCost({ sessionId: id, schemas: [], codeMode: true, ...window });
+    const schemas = this.schemasForAgent(agent);
     return mcpContextCost({
       sessionId: id,
-      schemas: this.schemasForAgent(agent),
+      schemas,
+      codeMode: this.isCodeModeAgent(agent, schemas),
       knownServers: this.knownEffectiveNames(),
       ...window
     });
@@ -3238,10 +3311,10 @@ export class ProjectMcpRegistry {
 
   /**
    * 该会话最近一次请求是否走代码模式（PTC）执行器。`run_code` 是宿主保留名，
-   * 请求头工具列表里出现它即判定为代码模式；还没有请求头时按原生口径估算，
-   * 首次请求后即自我纠正。只读请求头，不触碰执行器私有接口。
+   * 请求头或该作用域的当前根含 run_code 即按代码模式处理，包括首次请求之前。
    */
-  private isCodeModeAgent(agent: any): boolean {
+  private isCodeModeAgent(agent: any, schemas?: unknown[]): boolean {
+    if (isCodeModeTools(schemas ?? this.schemasForAgent(agent))) return true;
     try {
       const header = agent?.session?.requestHeader?.();
       return isCodeModeTools(header?.tools);
@@ -3256,18 +3329,29 @@ export class ProjectMcpRegistry {
    * 但仍扣除本项目不可见的 Lazy 代理，不按配置数量合成 schema。
    */
   private schemasForAgent(agent: any): unknown[] {
-    const scoped = agent?.ctx?.tools;
-    if (scoped !== undefined && typeof scoped.schemas === "function") {
+    const read = (registry: any, scope: any): unknown[] | undefined => {
+      if (registry === undefined) return undefined;
+      if (typeof registry.getAll === "function") {
+        const list = registry.getAll(scope);
+        return Array.isArray(list) ? list : undefined;
+      }
+      if (typeof registry.schemas === "function") {
+        const list = registry.schemas(scope);
+        return Array.isArray(list) ? list : undefined;
+      }
+      return undefined;
+    };
+    const scoped = this.agentTools(agent);
+    if (scoped !== undefined) {
       try {
-        const list = scoped.schemas(agent);
-        if (Array.isArray(list)) return list;
+        const list = read(scoped, agent);
+        if (list !== undefined) return list;
       } catch {
         // 落到全局视图
       }
     }
     try {
-      const list = this.ctx?.tools?.schemas?.();
-      if (!Array.isArray(list)) return [];
+      const list = read(this.ctx?.tools, agent) ?? [];
       const project = this.agentProjects.get(agent?.id);
       if (this.visibleLazyMounts(project).length > 0) return list;
       return list.filter((schema) => !isLazyToolName(schemaToolId(schema)));
@@ -3402,7 +3486,7 @@ export class ProjectMcpRegistry {
       ...(effectiveName === undefined ? {} : { effectiveServerName: effectiveName }),
       fiberPhase: fiberPhaseFor(state, located.row, owned),
       skipReason: skipReasonFor(this.skipReasons, scopeKey, rawName, state, located.row) ?? null,
-      toolCount: owned && state?.phase === "active" ? mcpToolCount(this.ctx, state.effectiveName) : 0
+      toolCount: owned && state?.phase === "active" ? this.displayToolCount(state) : 0
     };
   }
 
@@ -3939,7 +4023,7 @@ export class ProjectMcpRegistry {
             effectiveServerName: state?.effectiveName ?? r.rawName,
             fiberPhase: fiberPhaseFor(state, r.row, owned),
             skipReason: skipReasonFor(this.skipReasons, GLOBAL_SCOPE_KEY, r.rawName, state, r.row) ?? null,
-            toolCount: owned && state?.phase === "active" ? mcpToolCount(this.ctx, state.effectiveName) : 0
+            toolCount: owned && state?.phase === "active" ? this.displayToolCount(state) : 0
           };
         })
         .filter((v): v is NonNullable<typeof v> => v !== undefined)
@@ -3998,7 +4082,7 @@ export class ProjectMcpRegistry {
         ...(effectiveName === undefined ? {} : { effectiveServerName: effectiveName }),
         fiberPhase: fiberPhaseFor(state, row, owned),
         skipReason: skipReasonFor(this.skipReasons, key, rawName, state, row) ?? null, // env-missing / env-invalid / config-invalid / plugin-throw / name-taken / give-up
-        toolCount: owned && state?.phase === "active" ? mcpToolCount(this.ctx, state.effectiveName) : 0
+        toolCount: owned && state?.phase === "active" ? this.displayToolCount(state) : 0
       });
     }
     return out;

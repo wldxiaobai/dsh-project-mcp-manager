@@ -1,5 +1,5 @@
 /**
- * MCP 管理页三个入口的显隐配置。纯函数：浏览器、通用行与测试共用，
+ * MCP 管理页两个入口的显隐配置。纯函数：浏览器、通用行与测试共用，
  * 不依赖 React 或 cordis。
  *
  * 值落宿主设置文档里 `mcp-project-ui` 这一条（`Config` 在 UI 宿主半区声明），
@@ -14,18 +14,15 @@ export interface EntryFlags {
   readonly sidebar: boolean;
   /** 设置页左侧栏分区 + 导航图标。 */
   readonly settingsSection: boolean;
-  /** 设置 → 插件 里的旧标签页。 */
-  readonly settingsTab: boolean;
 }
 
-/** 三个默认都显示，与 v0.11.1 的行为一致。 */
+/** 两个入口默认都显示。 */
 export const DEFAULT_ENTRY_FLAGS: EntryFlags = {
   sidebar: true,
-  settingsSection: true,
-  settingsTab: true
+  settingsSection: true
 };
 
-export const ENTRY_KEYS = ["sidebar", "settingsSection", "settingsTab"] as const;
+export const ENTRY_KEYS = ["sidebar", "settingsSection"] as const;
 export type EntryKey = (typeof ENTRY_KEYS)[number];
 
 /** 浏览器侧看到的配置表单快照（`ConfigFormSnapshot` 的最小结构）。 */
@@ -67,7 +64,7 @@ export function entryFlagsFromSnapshot(snapshot: EntriesFormSnapshot | null | un
   return entryFlagsFrom(snapshot.value);
 }
 
-/** 三个勾选框是否禁用：表单没 ready 或当前页面没有写入权限时为 true。 */
+/** 两个勾选框是否禁用：表单没 ready 或当前页面没有写入权限时为 true。 */
 export function entriesReadOnly(snapshot: EntriesFormSnapshot | null | undefined): boolean {
   return snapshot?.status !== "ready" || snapshot.writable !== true;
 }

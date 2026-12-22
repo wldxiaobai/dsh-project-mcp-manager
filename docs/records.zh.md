@@ -6,6 +6,7 @@
 
 ## 宿主适配
 
+- [dsh 0.3 适配记录](design/adaptation-dsh-0.3.0-rc.1.md)
 - [dsh 0.2.2-rc.1 适配记录](design/adaptation-dsh-0.2.2-rc.1.md)
 - [dsh 0.2.1-rc.5 适配记录](design/adaptation-dsh-0.2.1-rc.5.md)
 - [dsh 0.2.1-rc.2 适配记录](design/adaptation-dsh-0.2.1-rc.2.md)
@@ -55,6 +56,7 @@
 - [PR #32 保持工作区连接并按会话隔离发现 — 两轮审查](code-review/pr32-keep-workspace-mounted.zh.md)
 - [SonarCloud PR #32 全部 14 项 issues 研判与必要修复](code-review/sonar-pr32.zh.md)
 - [feat/project-trust（按 workspace 信任门与工作区级诊断）](code-review/review-feat-project-trust.zh.md)
+- [PR #38（DSH 0.3 兼容适配审查与完善）](code-review/review-pr38-dsh-0.3.zh.md)
 
 ## 测试与维护
 

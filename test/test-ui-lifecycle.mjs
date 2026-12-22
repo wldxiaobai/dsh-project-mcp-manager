@@ -228,13 +228,13 @@ async function assertClosed(stream) {
 {
   assert.deepEqual(ui.inject, ["projectMcp"]);
   // The host settings service only projects volatile Config fields into forms
-  // (`settings.volatileForm`); without this the three toggles are unreachable.
+  // (`settings.volatileForm`); without this the two toggles are unreachable.
   const requireFromUi = createRequire(new URL("../packages/ui/package.json", import.meta.url));
   const Schema = requireFromUi("@deepseek-ai/schemastery");
   const config = new Schema(ui.Config.toJSON());
   assert.equal(config.type, "object");
-  assert.deepEqual(Object.keys(config.dict).sort(byCodeUnit), ["settingsSection", "settingsTab", "sidebar"]);
-  for (const key of ["sidebar", "settingsSection", "settingsTab"]) {
+  assert.deepEqual(Object.keys(config.dict).sort(byCodeUnit), ["settingsSection", "sidebar"]);
+  for (const key of ["sidebar", "settingsSection"]) {
     assert.equal(config.dict[key].meta.volatile, true, `${key} must be volatile`);
     assert.equal(config.dict[key].meta.default, true, `${key} defaults to visible`);
   }

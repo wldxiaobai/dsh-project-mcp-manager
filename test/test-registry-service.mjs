@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Context } from "@deepseek-ai/cordis";
+import { McpClientHost } from "@deepseek-ai/dsh-mcp-client";
 import { ProjectMcpRegistry, projectMcpFile } from "../lib/registry.js";
 import { bindProjectMcpService, PROJECT_MCP_SERVICE } from "../lib/service.js";
 import { apply, PROJECT_MCP_UPDATED_EVENT } from "../lib/index.js";
@@ -73,11 +75,23 @@ const { pass, report } = createReporter("PROJECT REGISTRY SERVICE");
     delete process.env.DSH_MCP_PROFILE;
     await mkdir(process.env.DSH_HOME, { recursive: true });
     process.chdir(projSvc);
-    const ctxApply = fakeCtx();
-    ctxApply.agentsList.push(fakeAgent("session-apply", projSvc));
-    apply(ctxApply);
-    const provided = ctxApply.provided[PROJECT_MCP_SERVICE];
+    const rootApply = new Context();
+    const nativeNames = [];
+    const applyAgents = [fakeAgent("session-apply", projSvc)];
+    rootApply.provide("agents", { list: () => applyAgents });
+    rootApply.provide("tools", {
+      getAll: () => [],
+      register: () => () => {}
+    });
+    rootApply.provide("mcpManager", { list: () => nativeNames });
+    // Desktop / Web already registers a root mcpClientHost through McpServerManager.
+    const desktopHost = new McpClientHost(rootApply);
+    desktopHost.__marker = "desktop-root-host";
+    const pluginFiber = rootApply.plugin({ inject: ["tools", "agents"], apply });
+    await pluginFiber.await();
+    const provided = rootApply.get(PROJECT_MCP_SERVICE);
     assert.ok(provided, "apply provides projectMcp");
+    assert.equal(rootApply.get("mcpClientHost")?.__marker, "desktop-root-host", "apply must not collide with or overwrite Desktop's root mcpClientHost");
     assert.equal(typeof provided.snapshot, "function");
     assert.equal(typeof provided.serverView, "function");
     assert.equal(typeof provided.globalState, "function");
@@ -87,10 +101,11 @@ const { pass, report } = createReporter("PROJECT REGISTRY SERVICE");
     assert.equal(applyView?.serverName, "query", "apply service.serverView matches the project row");
     const applySnap = await provided.snapshot();
     assert.ok(applySnap.some((part) => part.servers?.some((row) => row.serverName === "query")), "apply service.snapshot contains the project row");
-    for (const disposer of ctxApply.disposers) {
-      const cleanup = disposer();
-      if (typeof cleanup === "function") cleanup();
-    }
+    nativeNames.push({ name: "query" });
+    rootApply.emit("mcp-manager/status");
+    const renamed = await provided.serverView(projSvc, "query");
+    assert.match(renamed.effectiveServerName, /^p[0-9a-f]{6}_query$/, "native manager takes precedence on status change");
+    await pluginFiber.dispose();
   } finally {
     process.chdir(savedCwdSvc);
     if (savedHome === undefined) delete process.env.DSH_HOME;

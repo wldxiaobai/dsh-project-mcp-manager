@@ -5,8 +5,8 @@ English | [中文](settings-ui.zh.md)
 [← README](../../README.md) ｜ Related: [configuration sources and layers](layers.md) · [configuration format](format.md) · [`${VAR}` expansion](env-expansion.md) · [Lazy mode design record (Chinese)](../design/lazy-mcp.md)
 
 The companion package `dsh-project-mcp-ui`, included in the default
-`dsh-project-mcp-manager` bundle, adds an **MCP Manager** page with three entries —
-main sidebar, settings sidebar, and a Built-in plugins settings tab. It lists the servers
+`dsh-project-mcp-manager` bundle, adds an **MCP Manager** page with two entries —
+main sidebar and settings sidebar. It lists the servers
 the loader will run, shows whether each one is running, and lets you add,
 switch, and remove servers; choose a per-server loading mode; or manage single
 tools. Every change is written to a
@@ -88,7 +88,7 @@ UI component; without that override the default UI is enabled.
 
 ## Entries
 
-There are three entries, all opening the same page:
+There are two entries, both opening the same page:
 
 - **MCP Manager** in the left sidebar (中文界面：左侧栏「MCP 管理」). While the
   sidebar is collapsed to the 56px rail only the icon shows; hover or keyboard
@@ -99,14 +99,12 @@ There are three entries, all opening the same page:
 - **Settings → MCP Manager** in the settings sidebar (中文界面：设置 →「MCP 管理」).
   The settings panel floats over the session, so closing it returns you to where
   you were — handy mid-conversation.
-- **Settings → Built-in plugins → Plugin: MCP Manager** (中文界面：设置 → 内置插件 →
-  插件：MCP 管理). Older hosts may label the middle item Plugins.
 
 ### Entry settings
 
 Go to **Settings → General → MCP management page entries** and choose
-**Configure…**. The dialog has one checkbox each for the main sidebar, the
-settings sidebar, and the Built-in plugins tab. **Done** saves the dialog's
+**Configure…**. The dialog has one checkbox each for the main sidebar and the
+settings sidebar. **Done** saves the dialog's
 changes; **Cancel** discards them. Changes made in another browser sync in too.
 
 - A save only writes the checkboxes you touched in this dialog. Settings changed
@@ -116,7 +114,7 @@ changes; **Cancel** discards them. Changes made in another browser sync in too.
   the dialog keeps your choices and says so. **Done** again retries against the
   revision that just synced in and still writes only the fields you changed;
   when both sides changed one field, the choice you just confirmed wins.
-- You can turn off all three entries. The General row is not one of them and
+- You can turn off both entries. The General row is not one of them and
   always stays, so you can turn entries back on.
 - The same row is on the main sidebar's **Plugins → `dsh-project-mcp-manager`**
   page, and both places change the same setting. That page's README follows
@@ -130,12 +128,12 @@ changes; **Cancel** discards them. Changes made in another browser sync in too.
 Open the manager bundle's contained components in the plugin manager and
 switch off only `mcp-project-ui`, leaving `mcp-project` enabled. Alternatively,
 disable the UI row by its id in a profile patch override. This removes all
-three entries without stopping the loader; it does not remove the UI
+both entries without stopping the loader; it does not remove the UI
 dependency.
 
 ## Current workspace
 
-All three entries render the same panel, so all three open with the same
+Both entries render the same panel, so both open with the same
 **Current workspace** header. It answers "which workspace am I looking at?":
 
 - the **Current workspace** label;

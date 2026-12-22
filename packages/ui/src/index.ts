@@ -1,6 +1,6 @@
 /**
  * 配套 UI 的宿主半区。浏览器经 connection 的精确 Fetch 路由读写 projectMcp；
- * 页面本身由 ./client 挂进设置里的 Plugins 标签。headless 没有 connection 时
+ * 页面本身由 ./client 挂进主页侧栏与设置侧栏。headless 没有 connection 时
  * 本插件不注册路由，装载器照常工作。
  */
 import { spawn } from "node:child_process";
@@ -31,18 +31,17 @@ export const name = "dsh-project-mcp-ui";
 export const inject = ["projectMcp"];
 
 /**
- * 三个 UI 入口的显隐。三个默认值都是 true，与 v0.11.1 的行为一致。
+ * 两个 UI 入口的显隐，默认都显示。
  * 值落宿主设置文档（`mcp-project-ui` 这一条），浏览器经 `ctx.configForms` 读写，
  * 不写 profile patch。
  *
- * 三个字段都标 `.volatile()`：宿主只把 volatile 字段投影进设置表单
+ * 两个字段都标 `.volatile()`：宿主只把 volatile 字段投影进设置表单
  * （`settings.volatileForm`），不标的话这个命名空间不会出现在 `describe()` 里，
  * 页面也就读不到、改不了。
  */
 export const Config = Schema.object({
   sidebar: Schema.boolean().default(true).volatile(),
-  settingsSection: Schema.boolean().default(true).volatile(),
-  settingsTab: Schema.boolean().default(true).volatile()
+  settingsSection: Schema.boolean().default(true).volatile()
 });
 
 const YML_SOURCES = new Set<McpRowSource>(["dsh-project", "dsh-profile-user-yml", "dsh-user-yml"]);

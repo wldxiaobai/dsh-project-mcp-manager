@@ -562,6 +562,12 @@ export function toOfficialConfig(input: McpServerInput): import("@deepseek-ai/ds
     serverName: input.serverName,
     toolCallTimeoutMs: input.toolCallTimeoutMs,
     failOnStartupError: input.failOnStartupError,
+    // 0.3 resolved Config requires these defaults; the manager does not expose
+    // the new knobs yet, so mirror the official defaults here.
+    closeTimeoutMs: 5_000,
+    expandTemplates: false,
+    toolLoading: "eager" as const,
+    catalogDescriptionMaxLength: 160,
     ...instructionBytesField(input),
     reconnect: normalizeReconnect(input)
   };
@@ -572,7 +578,7 @@ export function toOfficialConfig(input: McpServerInput): import("@deepseek-ai/ds
       command: input.command,
       args: input.args,
       env: mergeSecretPatch({}, input.env),
-      cwd: input.cwd
+      cwd: input.cwd || ""
     };
   }
   return {

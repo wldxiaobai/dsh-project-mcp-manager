@@ -7,18 +7,18 @@
 `@deepseek-ai/dsh-mcp-client`），文件改动热重载到运行中的 dsh 进程，并按会话
 原始项目（`session.header.cwd`）控制工具可见性。`dsh-project-mcp-manager` 的默认 bundle 包含装载器和
 配套包 `dsh-project-mcp-ui` 提供的 web 端与桌面端 MCP 管理页（主页左侧栏、设置页
-左侧栏与设置里的插件标签页三个入口，打开同一个页面）。
+左侧栏两个入口，打开同一个页面）。
 UI 默认启用，可以单独停用；装载器继续工作。
 
-**Eager 模式的能力边界**（dsh ≥ 0.2.2-rc.1）：协议、重连、工具名、resources 与服务器
-instructions 归官方 client。发行版 profile 已经装了共享的 MCP 资源工具。官方
-配置是 profile 层 Cordis patch（该层自有 HMR）加上 `plugin_manager`。宿主还没做、
-仍由本插件负责的是：
+**Eager 模式的能力边界**（dsh ≥ 0.3.0-rc.1）：协议、重连、工具名、resources 与服务器
+instructions 归官方 client。发行版 profile 已装共享的 MCP 资源工具，Web/Desktop 也
+内置了全局级的 `@deepseek-ai/dsh-mcp-manager`。官方配置是 profile 层 Cordis patch
+（该层自有 HMR）、`plugin_manager` 与官方管理器。宿主还没做、仍由本插件负责的是
+（详见[官方能力对照与迁移](guide/migration.zh.md)）：
 
 1. 项目级发现：`<projectRoot>/.dsh/mcp.yml`、`.dsh/mcp.json`，以及只读的遗留
    `.mcp.json`。
-2. 按会话原始项目（`session.header.cwd`）隔离工具可见性。`working_directory`
-   不挪这个焦点。
+2. 按会话原始项目（`session.header.cwd`）隔离工具可见性；改变执行目录不改变项目归属。
 3. MCP 专用配置格式、`dsh-mcp` CLI 和 MCP 管理页。
 
 项目文件热重载是本插件自己的文件监听，不替代官方 profile HMR。**传输类型由官方
@@ -28,6 +28,7 @@ client 决定。**
 
 | 插件版本 | dsh 版本 |
 |---|---|
+| 未发布 `dev`（0.3 线） | `0.3` 线，从 `0.3.0-rc.1` 起（`engines.dsh`：`^0.3.0-rc.1`） |
 | v0.11.x – v0.13.x | `0.2` 线，从 `0.2.2-rc.1` 起（`engines.dsh`：`^0.2.2-rc.1`） |
 | v0.10.x | `0.2.1-rc.2` – `0.2.1-rc.5` |
 | v0.7.x – v0.8.x | `0.2.0` 线，从 `0.2.0-rc.2` 起 |
@@ -38,7 +39,7 @@ client 决定。**
 不适配或有想法，请开
 [Issue](https://github.com/wldxiaobai/dsh-project-mcp-manager/issues)——哪怕几句话也很有用。
 
-## DSH 0.2.2-rc.1 按需加载
+## DSH 0.3.0-rc.1 按需加载
 
 在 MCP 管理页把指定服务器的「加载模式」设为「按需加载」，或在
 `.dsh/mcp.json` 的 `mcpServers` 条目中添加 `"mode": "lazy"`。
@@ -135,18 +136,17 @@ dsh plugin --profile web add link:<你的 dsh-mcp-project 源码目录>
 
 ### MCP 管理页入口
 
-安装 manager 后，web 端和桌面端都有 MCP 管理页。下面三个入口打开同一个页面：
+安装 manager 后，web 端和桌面端都有 MCP 管理页。下面两个入口打开同一个页面：
 
 - 主页左侧栏的「MCP 管理」
 - 设置页左侧栏的「MCP 管理」
-- 设置 → 内置插件 →「插件：MCP 管理」
 
 headless profile 没有页面，装载器照常工作。页面用法见
 [MCP 管理页](guide/settings-ui.zh.md)。
 
 ### MCP 管理页入口设置
 
-在 **设置 → 通用 →「MCP 管理页入口」** 点「设置…」，勾选要显示的入口。三个可以
+在 **设置 → 通用 →「MCP 管理页入口」** 点「设置…」，勾选要显示的入口。两个可以
 全部关掉；这一行始终保留，随时可以重新打开。主页 →「插件」→
 `dsh-project-mcp-manager` 页面里也有这一行，两处改的是同一份设置。
 
@@ -209,6 +209,8 @@ GUI 的人，就能通过它添加并启动服务器。
 - [`${VAR}` 展开](guide/env-expansion.zh.md)——装载时插值与对应诊断。
 - [workspace 信任门](guide/trust.zh.md)——可选的 `projectTrust: allowlist` 门、
   `mcp-trust.json` 存储，以及 CLI/UI 的信任命令。
+- [DSH 0.3 官方覆盖与迁移](guide/migration.zh.md)——与官方 `dsh-mcp-manager` /
+  `toolLoading: on-demand` 的能力对照及升级步骤。
 - [CLI `dsh-mcp`](guide/cli.zh.md)——作用域、写入格式与独占契约。
 - [工作原理](guide/how-it-works.zh.md)——项目发现、装载、热重载、生效名、会话可见性与
   上下文占用。
@@ -232,3 +234,9 @@ PR 请提交到 `dev` 分支。环境搭建、自查清单与提交约定见
 - [@yangjh0127](https://github.com/yangjh0127)：切换会话时保持工作区 MCP 常驻挂载，
   工具、服务器说明与资源按会话隔离，Lazy 按会话独立激活
   （[#32](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/32)）。
+- [@m0nstrum](https://github.com/m0nstrum)：可选的按 workspace 信任门、
+  `dsh-mcp trust` / `untrust` / `trusted`、工作区级未信任诊断与管理页信任操作
+  （[#36](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/36)）。
+- [@m0nstrum](https://github.com/m0nstrum)：DSH 0.3 兼容适配
+  （`McpClientHost`、`tools.getAll()` 工具面观测与移除已退役的内置插件标签页）
+  （[#38](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/38)）。

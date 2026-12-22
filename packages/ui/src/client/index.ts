@@ -1,6 +1,6 @@
 /**
- * Browser half: three places that open the same MCP panel, plus one row in
- * Settings → General that decides which of the three are shown.
+ * Browser half: two places that open the same MCP panel, plus one row in
+ * Settings → General that decides which entries are shown.
  *
  * The visibility values live in the Host settings document for the
  * `mcp-project-ui` entry (`Config` in the host half); the browser reads and
@@ -9,7 +9,6 @@
  * without reloading the page.
  */
 import type { Context } from "@deepseek-ai/cordis";
-import { McpPanel, installPanelStyle } from "./McpPanel.tsx";
 import { McpEntriesRow, McpPluginEntriesRow } from "./entries-row.tsx";
 import { McpPanelIcon, McpSettingsSection, McpSidebarPage } from "./entries.tsx";
 import { createEntriesController, leavePanelIfOpen, type PanelNavigator } from "./entries-controller.ts";
@@ -18,7 +17,7 @@ import { ENTRY_CONFIG_ID, entryFlagsFromSnapshot, type EntryOp, type EntrySaveRe
 import { en, zh, type McpUiLocaleKey } from "./locales.ts";
 
 export { NS, PANEL_ID };
-/** The three services the entries are built from; all ship with DSH Web. */
+/** The services the entries are built from; all ship with DSH Web. */
 export const inject = ["slots", "locale", "layout", "configForms"];
 
 interface LocaleBound {
@@ -40,7 +39,6 @@ interface ConfigFormsService {
 }
 
 export function apply(ctx: Context): void {
-  installPanelStyle();
   const services = ctx as Context & {
     locale: LocaleBound;
     slots: SlotService;
@@ -92,11 +90,6 @@ export function apply(ctx: Context): void {
             icon();
           };
         }
-      },
-      settingsTab: {
-        // No shell around the panel, so no back button: the settings panel's own
-        // close button is the way out.
-        attach: () => slots.inject("settings.plugins.tab", () => slots.register(registrations.settingsTab, McpPanel))
       }
     }
   });
@@ -108,8 +101,7 @@ export function apply(ctx: Context): void {
   );
   ctx.effect(() => () => controller.dispose(), "dsh-project-mcp-ui: entry registrations");
 
-  // The General row always exists, whatever the three checkboxes say: it is the
-  // only way to bring a hidden entry back from inside the page.
+  // Keep both configuration rows available even when both entries are hidden.
   slots.inject("settings.general.item", () => slots.register(registrations.generalRow, McpEntriesRow));
 
   // The same row also sits on the plugin manager's page for this bundle. The

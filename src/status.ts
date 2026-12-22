@@ -29,13 +29,55 @@ export function mcpToolCount(ctx: any, serverName: string): number {
   return mcpToolBudgetStats(ctx, serverName).tools;
 }
 
-/** 某生效名下已注册工具的数量与描述/schema 字节（只读，不裁剪）。 */
-export function mcpToolBudgetStats(ctx: any, serverName: string): { tools: number; bytes: number } {
+/** A host tool observation that distinguishes "zero tools" from "cannot observe". */
+export interface ToolFaceObservation {
+  definitions: any[];
+  observable: boolean;
+  reason: "unavailable" | "code-mode" | null;
+}
+
+const RUN_CODE_TOOL_NAME = "run_code";
+
+/**
+ * Read the host tool face across 0.2 (`schemas`) and 0.3 (`getAll`).
+ * In 0.3, `getAll()` lists the selected root's entries: a PTC root exposes only
+ * the program entry, and an unloaded root throws. Neither means the mounted MCP
+ * server lost its tools, so callers that drive health or budgets must branch on
+ * `observable` instead of treating the list as authoritative.
+ */
+export function observeToolFace(ctx: any): ToolFaceObservation {
   const toolsLayer = ctx?.tools;
-  if (toolsLayer === undefined || typeof toolsLayer.schemas !== "function") return { tools: 0, bytes: 0 };
+  if (toolsLayer === undefined) return { definitions: [], observable: false, reason: "unavailable" };
+  try {
+    if (typeof toolsLayer.getAll === "function") {
+      const list = toolsLayer.getAll();
+      if (!Array.isArray(list)) return { definitions: [], observable: false, reason: "unavailable" };
+      if (list.some((definition) => definition?.name === RUN_CODE_TOOL_NAME)) {
+        return { definitions: [], observable: false, reason: "code-mode" };
+      }
+      return { definitions: list, observable: true, reason: null };
+    }
+    if (typeof toolsLayer.schemas === "function") {
+      const list = toolsLayer.schemas();
+      if (!Array.isArray(list)) return { definitions: [], observable: false, reason: "unavailable" };
+      return { definitions: list, observable: true, reason: null };
+    }
+  } catch {
+    return { definitions: [], observable: false, reason: "unavailable" };
+  }
+  return { definitions: [], observable: false, reason: "unavailable" };
+}
+
+/** Read tool definitions for callers that only need the entries and tolerate an unobservable root. */
+export function listedToolDefinitions(ctx: any): any[] {
+  return observeToolFace(ctx).definitions;
+}
+
+/** 某生效名下已注册工具的数量与描述/schema 字节（只读，不裁剪）。 */
+export function mcpToolBudgetStats(ctx: any, serverName: string): { tools: number; bytes: number; observable: boolean } {
   const prefix = `mcp__${serverName}__`;
-  const schemas = toolsLayer.schemas();
-  if (!Array.isArray(schemas)) return { tools: 0, bytes: 0 };
+  const face = observeToolFace(ctx);
+  const schemas = face.definitions;
   let tools = 0;
   let bytes = 0;
   for (const schema of schemas) {
@@ -43,7 +85,7 @@ export function mcpToolBudgetStats(ctx: any, serverName: string): { tools: numbe
     if (!id.startsWith(prefix)) continue;
     tools += 1;
     const desc = typeof schema?.description === "string" ? schema.description : "";
-    const payload = schema?.inputSchema ?? schema?.parameters ?? schema;
+    const payload = schema?.parameters ?? schema?.inputSchema ?? schema;
     let extra = 0;
     try {
       extra = Buffer.byteLength(JSON.stringify(payload), "utf8");
@@ -52,5 +94,5 @@ export function mcpToolBudgetStats(ctx: any, serverName: string): { tools: numbe
     }
     bytes += Buffer.byteLength(id, "utf8") + Buffer.byteLength(desc, "utf8") + extra;
   }
-  return { tools, bytes };
+  return { tools, bytes, observable: face.observable };
 }

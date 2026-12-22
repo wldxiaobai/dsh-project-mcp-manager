@@ -11,7 +11,8 @@
  */
 import { Context } from "@deepseek-ai/cordis";
 import Schema from "@deepseek-ai/schemastery";
-import { MCP_PLUGIN_NAME } from "./mcp-file.js";
+import { McpClientHost } from "@deepseek-ai/dsh-mcp-client";
+import { hostServerNames } from "./host-names.js";
 import { PROFILE_ENV } from "./dsh-paths.js";
 import { ProjectMcpRegistry, profileNameFromConfigPath } from "./registry.js";
 import { bindProjectMcpService, PROJECT_MCP_SERVICE } from "./service.js";
@@ -68,34 +69,13 @@ export interface PluginConfig {
 }
 
 export function apply(ctx: Context, config: PluginConfig = {}) {
+  // 本插件为自有子实例构造独立的隔离宿主：既不与 Desktop/Web 的官方
+  // McpServerManager 争抢根级 `mcpClientHost` 服务，又能把 `tools.register`
+  // 纳入本插件的工具目录追踪（PTC / 未选根下仍能完整展开跨工作区 deny）。
   const registry = new ProjectMcpRegistry(ctx as any, {
+    createMcpHost: (hostCtx) => new McpClientHost(hostCtx as any),
     projectTrust: resolveProjectTrustMode(config.projectTrust),
-    /** 全局已装载 mcp-client 行的 serverName：从 loader include entry 的
-     *  config.patches（dsh-app-boot 传入的已生效 patch 配置，含 bundle 层
-     *  与 profile patch 层全部行）提取；loader.entries() 本身只暴露顶层
-     *  include entry，子树行必须经 patches 展开。 */
-    globalNames: async () => {
-      try {
-        const loader = (ctx as any).loader;
-        if (loader === undefined || typeof loader.entries !== "function") return [];
-        const names: string[] = [];
-        for (const entry of loader.entries()) {
-          const patches = entry?.config?.patches ?? entry?.options?.config?.patches;
-          if (!Array.isArray(patches)) continue;
-          for (const patch of patches) {
-            const rows = Array.isArray(patch?.insert) ? patch.insert : [];
-            for (const row of rows) {
-              if (row?.name !== MCP_PLUGIN_NAME || row?.disabled === true) continue;
-              const serverName = row?.config?.serverName;
-              if (typeof serverName === "string" && serverName !== "") names.push(serverName);
-            }
-          }
-        }
-        return [...new Set(names)];
-      } catch {
-        return [];
-      }
-    },
+    globalNames: async () => hostServerNames(ctx),
     /** 当前 profile 名：`DSH_MCP_PROFILE` 优先；否则从 loader 根 include 的
      *  config.path（`<dshHome>/profiles/<name>/cordis.yml`）解析，再退回
      *  `ctx.baseUrl`（同目录）。解析不出返回 undefined → 不读 profile 用户层。 */
@@ -104,7 +84,7 @@ export function apply(ctx: Context, config: PluginConfig = {}) {
       const override = process.env[PROFILE_ENV];
       if (typeof override === "string" && override !== "") return override;
       try {
-        const loader = (ctx as any).loader;
+        const loader = typeof ctx.get === "function" ? ctx.get("loader") as any : (ctx as any).loader;
         if (loader !== undefined && typeof loader.entries === "function") {
           for (const entry of loader.entries()) {
             const resolved = profileNameFromConfigPath(entry?.config?.path ?? entry?.options?.config?.path);
@@ -117,6 +97,15 @@ export function apply(ctx: Context, config: PluginConfig = {}) {
       return profileNameFromConfigPath((ctx as any).baseUrl);
     }
   });
+
+  // 官方 mcpManager 状态事件很频繁，仅在名称集合真正变化时触发重对账。
+  let previousHostNames = JSON.stringify(hostServerNames(ctx));
+  (ctx as any).on("mcp-manager/status", () => {
+    const current = JSON.stringify(hostServerNames(ctx));
+    if (current === previousHostNames) return;
+    previousHostNames = current;
+    void registry.reconcileNow().catch(() => ctx.logger.warn("官方 MCP 名称变化后重新对账失败"));
+  }, { global: true });
 
   // 查询面经 cordis 服务暴露；registry 的装载/清理由其自身在构造时经
   // ctx.on / ctx.effect 注册，provide 同时钉住引用（fiber 卸载时注销服务）。

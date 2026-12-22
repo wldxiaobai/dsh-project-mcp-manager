@@ -8,6 +8,7 @@ Most records are written in Chinese.
 
 ## Host adaptation
 
+- [dsh 0.3 adaptation](design/adaptation-dsh-0.3.0-rc.1.md)
 - [dsh 0.2.2-rc.1 adaptation](design/adaptation-dsh-0.2.2-rc.1.md)
 - [dsh 0.2.1-rc.5 adaptation](design/adaptation-dsh-0.2.1-rc.5.md)
 - [dsh 0.2.1-rc.2 adaptation](design/adaptation-dsh-0.2.1-rc.2.md)
@@ -57,6 +58,7 @@ Most records are written in Chinese.
 - [PR #32 keep-workspace-mounted: two-round review](code-review/pr32-keep-workspace-mounted.zh.md)
 - [SonarCloud PR #32: 14 issues reviewed and necessary fixes](code-review/sonar-pr32.zh.md)
 - [feat/project-trust (workspace trust gate and workspace-level diagnostics)](code-review/review-feat-project-trust.zh.md)
+- [PR #38 (DSH 0.3 compatibility port review and fixes)](code-review/review-pr38-dsh-0.3.zh.md)
 
 ## Testing and maintenance
 

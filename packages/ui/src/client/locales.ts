@@ -1,7 +1,6 @@
 /** Settings copy for the MCP panel. Keys are the locale dictionary. */
 
 export type McpUiLocaleKey =
-  | "tab"
   | "panelLabel"
   | "intro"
   | "introHelp"
@@ -152,14 +151,12 @@ export type McpUiLocaleKey =
   | "entriesDialogTitle"
   | "entriesSidebar"
   | "entriesSettingsSection"
-  | "entriesSettingsTab"
   | "entriesDone"
   | "entriesReadOnly"
   | "entriesWriteFailed"
   | "entriesConflict";
 
 export const en: Record<McpUiLocaleKey, string> = {
-  tab: "Plugin: MCP Manager",
   panelLabel: "MCP Manager",
   intro: "Configured MCP servers are listed here.",
   introHelp: "Adding, switching, and removing write to the mcp.yml managed by the mcp-manager plugin.\nFor a server read from another file, you confirm first, then the managed mcp.yml is written.",
@@ -310,7 +307,6 @@ export const en: Record<McpUiLocaleKey, string> = {
   entriesDialogTitle: "MCP management page entries",
   entriesSidebar: "Main sidebar",
   entriesSettingsSection: "Settings sidebar",
-  entriesSettingsTab: "Settings › Built-in plugins tab",
   entriesDone: "Done",
   entriesReadOnly: "This page cannot change these settings.",
   entriesWriteFailed: "Couldn't save. Try again.",
@@ -318,7 +314,6 @@ export const en: Record<McpUiLocaleKey, string> = {
 };
 
 export const zh: Record<McpUiLocaleKey, string> = {
-  tab: "插件：MCP 管理",
   panelLabel: "MCP 管理",
   intro: "这里列出已配置的 MCP 服务器。",
   introHelp: "添加、开关和删除都会写入受 mcp-manager 插件管理的 mcp.yml。\n对从其他文件读到的服务器，改动前会先确认，再写入受管 mcp.yml。",
@@ -469,7 +464,6 @@ export const zh: Record<McpUiLocaleKey, string> = {
   entriesDialogTitle: "MCP 管理页入口设置",
   entriesSidebar: "主页左侧栏",
   entriesSettingsSection: "设置页左侧栏",
-  entriesSettingsTab: "设置页「内置插件」标签页",
   entriesDone: "完成",
   entriesReadOnly: "当前页面没有修改权限。",
   entriesWriteFailed: "保存失败，请重试。",

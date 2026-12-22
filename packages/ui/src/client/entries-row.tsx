@@ -1,6 +1,6 @@
-/** 设置 → 通用 与插件管理页共用的一行：三个入口的显隐开关。弹窗里是草稿，点「完成」一次提交。 */
+/** 设置 → 通用 与插件管理页共用的一行：两个入口的显隐开关。弹窗里是草稿，点「完成」一次提交。 */
 import { useState } from "react";
-import { Button, Checkbox, IconWarningOutlineRegular, Modal } from "@deepseek-ai/dsh-client-ui-primitives";
+import { Button, Checkbox, IconWarningOutlineRegular, Modal } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import {
   entriesReadOnly,
   entriesReadOnlyNote,
@@ -116,7 +116,6 @@ export function McpEntriesRow({ t, useEntries, save, variant = "settings" }: Mcp
         <div className="dsh-mcp-entries-options">
           <Checkbox checked={draft.sidebar} disabled={busy || readOnly} label={t("entriesSidebar")} onChange={(next) => update({ sidebar: next })} />
           <Checkbox checked={draft.settingsSection} disabled={busy || readOnly} label={t("entriesSettingsSection")} onChange={(next) => update({ settingsSection: next })} />
-          <Checkbox checked={draft.settingsTab} disabled={busy || readOnly} label={t("entriesSettingsTab")} onChange={(next) => update({ settingsTab: next })} />
         </div>
         {showReadOnly && <p className="dsh-mcp-entries-note">{t("entriesReadOnly")}</p>}
         {conflict && !failed && <p className="dsh-mcp-entries-note"><output>{t("entriesConflict")}</output></p>}
