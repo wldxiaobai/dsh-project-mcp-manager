@@ -418,7 +418,7 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     }
   });
   // Simulate Desktop's existing root mcpClientHost to verify isolation.
-  new McpClientHost(ctx);
+  const rootHost = new McpClientHost(ctx);
   let registry;
   const plugin = ctx.plugin({ inject: ["tools", "agents"], apply(inner) {
     registry = new ProjectMcpRegistry(inner, {
@@ -429,6 +429,7 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
   } });
   try {
     await plugin.await();
+    assert.notEqual(registry.mcpHost, rootHost);
     await registry.reconcileNow();
     registry.projectMountGroups = () => [{ projectRoot: dir, effectiveNames: ["tracked"] }];
     const child = registry.mountContext.plugin({ inject: ["tools"], apply(inner) {

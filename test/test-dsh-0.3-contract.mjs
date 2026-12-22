@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 
 const read = async (path) =>
-  (await readFile(new URL(`../${path}`, import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+  (await readFile(new URL(`../${path}`, import.meta.url), "utf8")).replaceAll("\r\n", "\n");
 const root = JSON.parse(await read("package.json"));
 const ui = JSON.parse(await read("packages/ui/package.json"));
 const index = await read("src/index.ts");
