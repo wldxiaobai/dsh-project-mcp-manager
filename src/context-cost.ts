@@ -369,6 +369,26 @@ function toolCallIdOf(message: ContextMessageLike): string | undefined {
   return typeof callId === "string" && callId !== "" ? callId : undefined;
 }
 
+function recordResultMessage(
+  candidate: ContextMessageLike,
+  calls: Map<string, ToolCallRef>,
+  knownServers: readonly string[],
+  totals: Map<string, McpResultServerCost>
+): number | undefined {
+  if (candidate?.role !== "tool") return undefined;
+  const callId = toolCallIdOf(candidate);
+  const call = callId === undefined ? undefined : calls.get(callId);
+  const target = call === undefined ? undefined : resultTargetOf(call, knownServers);
+  if (target === undefined) return undefined;
+  const price = estimateMessageTokens(candidate);
+  const entry = totals.get(target.name) ?? { name: target.name, calls: 0, estTokens: 0 };
+  entry.calls += 1;
+  entry.estTokens += price;
+  if (entry.kind === undefined && target.kind !== undefined) entry.kind = target.kind;
+  totals.set(target.name, entry);
+  return price;
+}
+
 /**
  * 汇总会话当前 surface 上仍保留的 MCP 工具调用结果。只统计能对应到 MCP 工具调用的
  * `tool/result` 消息：Eager 按 `mcp__<生效名>__<工具>` 归属；Lazy 按代理参数里的
@@ -376,12 +396,13 @@ function toolCallIdOf(message: ContextMessageLike): string | undefined {
  * surface 上的结果不进入当前上下文，因此不计。
  */
 export function mcpResultCost(input: ResultCostInput): McpResultCost {
+  const contextWindow = input.contextWindow !== undefined && input.contextWindow > 0 ? { contextWindow: input.contextWindow } : {};
   if (input.codeMode === true) {
     return {
       sessionId: input.sessionId,
       calls: 0,
       estTokens: 0,
-      ...(input.contextWindow !== undefined && input.contextWindow > 0 ? { contextWindow: input.contextWindow } : {}),
+      ...contextWindow,
       servers: [],
       unsupported: "code-mode"
     };
@@ -392,29 +413,17 @@ export function mcpResultCost(input: ResultCostInput): McpResultCost {
   let count = 0;
   let tokens = 0;
   for (const message of input.messages) {
-    const candidate = message as ContextMessageLike;
-    if (candidate?.role !== "tool") continue;
-    const callId = toolCallIdOf(candidate);
-    if (callId === undefined) continue;
-    const call = calls.get(callId);
-    if (call === undefined) continue;
-    const target = resultTargetOf(call, knownServers);
-    if (target === undefined) continue;
-    const price = estimateMessageTokens(candidate);
+    const price = recordResultMessage(message as ContextMessageLike, calls, knownServers, totals);
+    if (price === undefined) continue;
     count += 1;
     tokens += price;
-    const entry = totals.get(target.name) ?? { name: target.name, calls: 0, estTokens: 0 };
-    entry.calls += 1;
-    entry.estTokens += price;
-    if (entry.kind === undefined && target.kind !== undefined) entry.kind = target.kind;
-    totals.set(target.name, entry);
   }
   const servers = [...totals.values()].sort(byEstimatedSize);
   return {
     sessionId: input.sessionId,
     calls: count,
     estTokens: tokens,
-    ...(input.contextWindow !== undefined && input.contextWindow > 0 ? { contextWindow: input.contextWindow } : {}),
+    ...contextWindow,
     servers
   };
 }

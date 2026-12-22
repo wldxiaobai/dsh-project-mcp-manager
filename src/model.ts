@@ -460,7 +460,7 @@ export function serverNameFromRowId(id: string | undefined): string | undefined 
 
 /** null = 删除，string = 覆盖；缺省 key 保留旧值。 */
 export function mergeSecretPatch(previous: Record<string, string> | undefined, patch: SecretPatch): Record<string, string> {
-  const merged: Record<string, string> = { ...(previous ?? {}) };
+  const merged: Record<string, string> = { ...previous };
   for (const [key, value] of Object.entries(patch ?? {})) {
     if (value === null) delete merged[key];
     else merged[key] = value;
@@ -628,7 +628,7 @@ export function serviceIdentityKeyOf(config: {
 
 /** 读取 patch 行中的 config（宽松，坏行返回 undefined）。 */
 export function configFromPatchRow(row: PatchRow | undefined): Record<string, unknown> | undefined {
-  if (row === undefined || row.name !== MCP_PLUGIN_NAME) return undefined;
+  if (row?.name !== MCP_PLUGIN_NAME) return undefined;
   if (row.config === null || typeof row.config !== "object" || Array.isArray(row.config)) return undefined;
   return row.config as Record<string, unknown>;
 }

@@ -492,25 +492,54 @@ async function existingNames(target: WriteTarget): Promise<string[] | { error: s
   }
 }
 
-async function cmdAdd(parsed: ParsedArgs, rest: string[], io: CliIo, deps: CliDeps): Promise<number> {
+function parseAddInput(parsed: ParsedArgs, rest: string[]): { name: string; input: McpServerInput } | { error: string } {
   const [name, target, ...args] = rest;
-  if (name === undefined || target === undefined) return fail(io, "用法：dsh-mcp add <name> <command|url> [args...]");
-  let input: unknown;
+  if (name === undefined || target === undefined) return { error: "用法：dsh-mcp add <name> <command|url> [args...]" };
+  let raw: unknown;
   if (parsed.transport === "stdio") {
     // 全局作用域（user/profile）缺省 cwd 空串 = 继承宿主 cwd；
     // project scope 缺省 "." = 项目根。同一用户层不应被 CLI 行绑死在某个项目根。
     const globalScope = parsed.scope === "user" || parsed.scope === "profile";
-    input = { serverName: name, transport: "stdio", command: target, args, env: parsed.env, cwd: parsed.cwd ?? (globalScope ? "" : ".") };
+    raw = { serverName: name, transport: "stdio", command: target, args, env: parsed.env, cwd: parsed.cwd ?? (globalScope ? "" : ".") };
   } else {
-    if (args.length > 0) return fail(io, "http 传输只接受一个 URL 参数");
-    input = { serverName: name, transport: "streamable-http", url: target, headers: parsed.headers };
+    if (args.length > 0) return { error: "http 传输只接受一个 URL 参数" };
+    raw = { serverName: name, transport: "streamable-http", url: target, headers: parsed.headers };
   }
-  const validated = mcpServerInputSchema.safeParse(input);
+  const validated = mcpServerInputSchema.safeParse(raw);
   if (!validated.success) {
     const first = validated.error.issues[0];
     const detail = first === undefined ? "）" : `（${first.path.join(".")}：${first.message}）`;
-    return fail(io, `配置无效${detail}`);
+    return { error: `配置无效${detail}` };
   }
+  return { name, input: validated.data as McpServerInput };
+}
+
+async function writeAddedServer(targetFile: WriteTarget, name: string, serverInput: McpServerInput): Promise<string | undefined> {
+  if (targetFile.format === "json") await mkdir(dirname(targetFile.path), { recursive: true });
+  try {
+    if (targetFile.format === "json") {
+      // 锁内读-改-写：并发 add 不会互相覆盖。
+      await updateJsonServers(targetFile.path, (servers) => {
+        if (servers[name] !== undefined) throw new Error(`"${name}" 已存在于 ${targetFile.path}`);
+        servers[name] = toJsonEntry(serverInput);
+      });
+    } else {
+      // 锁内读-改-写：并发 add 不丢行；判重放进 mutate 里按锁内最新内容判定。
+      await updateManagedRows(targetFile.path, (rows) => {
+        if (rows.some((row) => rowNameOf(row) === name)) throw new Error(`"${name}" 已存在于 ${targetFile.path}`);
+        return [...rows, toPatchRow(serverInput)];
+      }, { createIfMissing: true });
+    }
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+async function cmdAdd(parsed: ParsedArgs, rest: string[], io: CliIo, deps: CliDeps): Promise<number> {
+  const parsedInput = parseAddInput(parsed, rest);
+  if ("error" in parsedInput) return fail(io, parsedInput.error);
+  const { name, input: serverInput } = parsedInput;
   const targetFile = await resolveWriteTarget(parsed, deps);
   if ("error" in targetFile) return fail(io, targetFile.error);
   const names = await existingNames(targetFile);
@@ -519,29 +548,8 @@ async function cmdAdd(parsed: ParsedArgs, rest: string[], io: CliIo, deps: CliDe
     const profileFlag = parsed.profile === undefined ? "" : ` --profile ${parsed.profile}`;
     return fail(io, `"${name}" 已存在于 ${targetFile.path}；先 dsh-mcp remove ${name} --scope ${targetFile.scope}${profileFlag}`);
   }
-  const serverInput = validated.data as McpServerInput;
-  if (targetFile.format === "json") {
-    await mkdir(dirname(targetFile.path), { recursive: true });
-    try {
-      // 锁内读-改-写：并发 add 不会互相覆盖。
-      await updateJsonServers(targetFile.path, (servers) => {
-        if (servers[name] !== undefined) throw new Error(`"${name}" 已存在于 ${targetFile.path}`);
-        servers[name] = toJsonEntry(serverInput);
-      });
-    } catch (error) {
-      return fail(io, error instanceof Error ? error.message : String(error));
-    }
-  } else {
-    try {
-      // 锁内读-改-写：并发 add 不丢行；判重放进 mutate 里按锁内最新内容判定。
-      await updateManagedRows(targetFile.path, (rows) => {
-        if (rows.some((row) => rowNameOf(row) === name)) throw new Error(`"${name}" 已存在于 ${targetFile.path}`);
-        return [...rows, toPatchRow(serverInput)];
-      }, { createIfMissing: true });
-    } catch (error) {
-      return fail(io, error instanceof Error ? error.message : String(error));
-    }
-  }
+  const writeError = await writeAddedServer(targetFile, name, serverInput);
+  if (writeError !== undefined) return fail(io, writeError);
   io.out(`已添加 ${parsed.transport === "stdio" ? "stdio" : "http"} 服务器 "${name}" → ${targetFile.path}`);
   io.out("运行中的 dsh 会话会经文件监听自动收敛（宿主未运行时下次启动生效）。");
   await warnAddShadowed(name, targetFile, io, deps);
@@ -603,7 +611,8 @@ function commandLineOf(config: Record<string, unknown>): string {
 
 function kvLine(label: string, keys: string[] | undefined): string | undefined {
   if (keys === undefined || keys.length === 0) return undefined;
-  return `${label}${keys.map((key) => `${key}=<configured>`).join(" ")}`;
+  const formatted = keys.map((key) => `${key}=<configured>`).join(" ");
+  return `${label}${formatted}`;
 }
 
 function printServerDetails(hit: { name: string; row: PatchRow; layer: LayerRows }, io: CliIo): void {
