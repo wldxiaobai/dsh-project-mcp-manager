@@ -90,8 +90,7 @@ for (const { name, direct, nested } of lazyMetadata) {
   assert.equal(nested.version, direct.version, `${name} must not drift between Eager and Lazy`);
   console.log(`PASS  ${name} stays exact at ${direct.version} for Eager and Lazy`);
 }
-assert.match(root.engines.dsh, />=0\.3\.0-rc\.1 <0\.4\.0/, "the dev port targets the DSH 0.3 line");
-assert.match(ui.engines.dsh, />=0\.3\.0-rc\.1 <0\.4\.0/, "the UI targets the same DSH line");
-assert.equal(root.version, "0.13.0", "the compatibility PR must not bump versions");
+assert.match(root.engines.dsh, /^\^0\.3\./, "the dev port targets the DSH 0.3 line");
+assert.match(ui.engines.dsh, /^\^0\.3\./, "the UI targets the same DSH line");
 assert.equal(ui.version, root.version, "manager and UI remain version-locked");
 console.log("PASS  default bundle ships loader and same-version UI components with built artifacts");

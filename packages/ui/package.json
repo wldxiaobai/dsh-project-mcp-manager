@@ -2,7 +2,7 @@
   "name": "dsh-project-mcp-ui",
   "version": "0.13.0",
   "private": false,
-  "description": "Main sidebar page, settings sidebar section, and Built-in plugins settings tab included by dsh-project-mcp-manager. Same-version peer of the loader; disable mcp-project-ui to hide all three entries.",
+  "description": "Main sidebar page and settings sidebar section included by dsh-project-mcp-manager. Same-version peer of the loader; disable mcp-project-ui to hide both entries.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -39,28 +39,28 @@
     "dsh-project-mcp-manager": "0.13.0"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-native-command": "0.3.0-rc.1",
-    "@deepseek-ai/schemastery": "~3.20.0",
+    "@deepseek-ai/dsh-native-command": "^0.3.0-rc.1",
+    "@deepseek-ai/schemastery": "~3.20.1",
     "yaml": "^2.9.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-client-connection": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-layout": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-sidebar": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.1",
-    "@types/react": "19.3.2",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-client-connection": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-locale": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-layout": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-settings": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-sidebar": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-client-ui-slots": "0.3.0-rc.4",
+    "@types/react": "~19.3.2",
     "dsh-project-mcp-manager": "workspace:0.13.0",
     "esbuild": "^0.25.0",
-    "react": "19.3.1",
+    "react": "^19.3.1",
     "typescript": "^7.0.2"
   },
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.4.0"
+    "dsh": "^0.3.0-rc.1"
   },
   "license": "MIT"
 }

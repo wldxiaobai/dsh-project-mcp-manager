@@ -22,7 +22,7 @@
     }
   },
   "engines": {
-    "dsh": ">=0.3.0-rc.1 <0.4.0"
+    "dsh": "^0.3.0-rc.1"
   },
   "license": "MIT",
   "author": "wldxiaobai <944418001@qq.com>",
@@ -43,14 +43,14 @@
     "cordis"
   ],
   "dependencies": {
-    "@deepseek-ai/dsh-mcp-client": "0.3.0-rc.1",
-    "@deepseek-ai/dsh-subprocess": "0.3.0-rc.1",
-    "@deepseek-ai/schemastery": "~3.20.0",
+    "@deepseek-ai/dsh-mcp-client": "^0.3.0-rc.1",
+    "@deepseek-ai/dsh-subprocess": "0.3.0-rc.4",
+    "@deepseek-ai/schemastery": "~3.20.1",
     "@modelcontextprotocol/client": "2.2.0",
     "chokidar": "^5.0.0",
     "dsh-project-mcp-ui": "workspace:0.13.0",
     "yaml": "^2.9.0",
-    "zod": "4.6.6"
+    "zod": "^4.4.3"
   },
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\"",
@@ -69,7 +69,7 @@
     "LICENSE"
   ],
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
+    "@deepseek-ai/cordis": "~4.2.1",
     "@types/node": "^26.2.0",
     "typescript": "^7.0.2"
   }
