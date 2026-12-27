@@ -164,8 +164,10 @@ export function phaseToFiberPhase(phase: ProjectServerPhase): "loading" | "activ
 
 /**
  * serverName 集合 → 这批服务器当前注册的精确工具名（`mcp__<server>__*`）。
- * tools.restrict 的 deny 只认已注册的具体工具名（传 unknown names 会报错），不能直接给 serverName；
+ * tools.restrict 的 deny 按精确名匹配：宿主只校验 allow 里的未知名，deny 接受任意名，
+ * 未注册的名字被静默忽略而非报错，所以必须先展开成当前注册的工具名，不能直接给 serverName；
  * 装载尚未 settle 时会漏几个工具，靠下一次 sweep 补上。
+ * （dsh 0.3.0-rc.5 与 0.4.0-rc.1 的 dsh-tools/src/index.ts restrict() 逐字相同。）
  */
 function expandToToolNames(serverNames: Iterable<string>, toolIds: string[]): string[] {
   const out: string[] = [];
