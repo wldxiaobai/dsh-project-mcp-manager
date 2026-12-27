@@ -8,6 +8,15 @@ English | [中文](how-it-works.zh.md)
   plus the dsh process start directory → walk up to the nearest ancestor
   containing `.git` as the project root (falls back to the directory itself
   when there is no `.git`).
+- **Same `.dsh/` lookup as the host**: that one-chain rule is the one DSH
+  itself uses for `.dsh/skills` and `AGENTS.md`. A DSH 0.4 workspace may own
+  several directories (its *environment*); the other directories only receive
+  `workspace-write` grants and one line in the model context, and their
+  `.dsh/` is not read. This plugin follows that on purpose: `.dsh/mcp.yml` /
+  `.dsh/mcp.json` of the other directories are not loaded for a session that
+  started elsewhere. A session sees another directory's MCP only when its
+  working directory is inside it. See the
+  [DSH 0.4 adaptation record](../design/adaptation-dsh-0.4.0-rc.1.md).
 - **Mounting**: each `(project, serverName)` pair in the project layers mounts
   one `@deepseek-ai/dsh-mcp-client` instance through an isolated
   `McpClientHost` and registers it into the host tool layer (tracking every

@@ -249,7 +249,7 @@ Feature documentation lives in `docs/`, English and Chinese side by side:
   its diagnostics.
 - [Workspace trust](docs/guide/trust.md) — the opt-in `projectTrust: allowlist`
   gate, the `mcp-trust.json` store, and the CLI/UI trust commands.
-- [DSH 0.3 coverage and migration](docs/guide/migration.md) — comparison with
+- [DSH 0.3/0.4 coverage and migration](docs/guide/migration.md) — comparison with
   official `dsh-mcp-manager` / `toolLoading: on-demand` and upgrade steps.
 - [CLI `dsh-mcp`](docs/guide/cli.md) — scopes, write formats, ownership contract.
 - [How it works](docs/guide/how-it-works.md) — project discovery, mounting,

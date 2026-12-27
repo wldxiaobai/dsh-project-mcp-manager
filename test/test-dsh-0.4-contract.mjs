@@ -45,5 +45,6 @@ assert.match(readme, /0\.4\.0-rc\.1/);
 assert.match(readmeZh, /0\.4\.0-rc\.1/);
 await access(new URL("../docs/guide/settings-ui.md", import.meta.url));
 await access(new URL("../docs/guide/settings-ui.zh.md", import.meta.url));
+await access(new URL("../docs/design/adaptation-dsh-0.4.0-rc.1.md", import.meta.url));
 
 console.log("PASS  DSH 0.4 port manifest, host, UI slot and changelog boundaries");

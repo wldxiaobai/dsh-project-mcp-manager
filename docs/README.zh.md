@@ -210,7 +210,7 @@ GUI 的人，就能通过它添加并启动服务器。
 - [`${VAR}` 展开](guide/env-expansion.zh.md)——装载时插值与对应诊断。
 - [workspace 信任门](guide/trust.zh.md)——可选的 `projectTrust: allowlist` 门、
   `mcp-trust.json` 存储，以及 CLI/UI 的信任命令。
-- [DSH 0.3 官方覆盖与迁移](guide/migration.zh.md)——与官方 `dsh-mcp-manager` /
+- [DSH 0.3/0.4 官方覆盖与迁移](guide/migration.zh.md)——与官方 `dsh-mcp-manager` /
   `toolLoading: on-demand` 的能力对照及升级步骤。
 - [CLI `dsh-mcp`](guide/cli.zh.md)——作用域、写入格式与独占契约。
 - [工作原理](guide/how-it-works.zh.md)——项目发现、装载、热重载、生效名、会话可见性与

@@ -144,6 +144,12 @@ Both entries render the same panel, so both open with the same
   — with only the non-zero parts;
 - the note "Automatically loads the MCP servers of the workspace you are in."
 
+"Workspace" here is the project root the loader derives — the session's cwd up
+to the nearest `.git` ancestor — not the DSH workspace of the sidebar. A DSH
+0.4 workspace can own several directories; this panel still shows one project
+root per session, and the other directories' `.dsh/` is not loaded, exactly as
+the host treats `.dsh/skills` and `AGENTS.md`. See [how it works](how-it-works.md).
+
 With `projectTrust: "allowlist"` and the current workspace not trusted, a
 notice is added above the introduction. The introduction line stays. The
 notice says this workspace's project configuration was not read, and

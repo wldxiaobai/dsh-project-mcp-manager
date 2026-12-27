@@ -8,6 +8,7 @@ Most records are written in Chinese.
 
 ## Host adaptation
 
+- [dsh 0.4 adaptation](design/adaptation-dsh-0.4.0-rc.1.md)
 - [dsh 0.3 adaptation](design/adaptation-dsh-0.3.0-rc.1.md)
 - [dsh 0.2.2-rc.1 adaptation](design/adaptation-dsh-0.2.2-rc.1.md)
 - [dsh 0.2.1-rc.5 adaptation](design/adaptation-dsh-0.2.1-rc.5.md)

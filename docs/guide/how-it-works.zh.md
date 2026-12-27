@@ -6,6 +6,12 @@
 
 - **项目发现**：在线 agent 会话的 `session.header.cwd` + dsh 进程启动目录 →
   向上找最近的含 `.git` 的祖先目录作为项目根（无 `.git` 时退回目录本身）。
+- **沿用宿主对 `.dsh/` 的读取规则**：这条「cwd → 最近 `.git` 根」的单链规则就是 DSH
+  自己读取 `.dsh/skills` 与 `AGENTS.md` 的规则。DSH 0.4 的工作区可以拥有多个目录
+  （environment），其它目录只会得到 `workspace-write` 写权限和系统提示词里的一行
+  路径，它们的 `.dsh/` 宿主并不读取。本插件有意照此办理：在别处起步的会话不会装载
+  其它目录的 `.dsh/mcp.yml` / `.dsh/mcp.json`；只有会话的工作目录落在某个目录内，
+  才会看到它的 MCP。见 [DSH 0.4 适配记录](../design/adaptation-dsh-0.4.0-rc.1.md)。
 - **装载**：项目层每个 `(项目, serverName)` 在宿主 ctx 上装载一个
   `@deepseek-ai/dsh-mcp-client` 实例（经隔离的 `McpClientHost`），注册进全局工具层
   （同时追踪本插件发起的 `tools.register`，确保 PTC 根或未选根下仍能完整展开
