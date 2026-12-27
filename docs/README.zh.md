@@ -10,7 +10,7 @@
 左侧栏两个入口，打开同一个页面）。
 UI 默认启用，可以单独停用；装载器继续工作。
 
-**Eager 模式的能力边界**（dsh ≥ 0.3.0-rc.1）：协议、重连、工具名、resources 与服务器
+**Eager 模式的能力边界**（dsh ≥ 0.4.0-rc.1）：协议、重连、工具名、resources 与服务器
 instructions 归官方 client。发行版 profile 已装共享的 MCP 资源工具，Web/Desktop 也
 内置了全局级的 `@deepseek-ai/dsh-mcp-manager`。官方配置是 profile 层 Cordis patch
 （该层自有 HMR）、`plugin_manager` 与官方管理器。宿主还没做、仍由本插件负责的是
@@ -28,6 +28,7 @@ client 决定。**
 
 | 插件版本 | dsh 版本 |
 |---|---|
+| v0.15.x | `0.4` 线，从 `0.4.0-rc.1` 起（`engines.dsh`：`^0.4.0-rc.1`） |
 | v0.14.x | `0.3` 线，从 `0.3.0-rc.1` 起（`engines.dsh`：`^0.3.0-rc.1`） |
 | v0.11.x – v0.13.x | `0.2` 线，从 `0.2.2-rc.1` 起（`engines.dsh`：`^0.2.2-rc.1`） |
 | v0.10.x | `0.2.1-rc.2` – `0.2.1-rc.5` |
@@ -39,7 +40,7 @@ client 决定。**
 不适配或有想法，请开
 [Issue](https://github.com/wldxiaobai/dsh-project-mcp-manager/issues)——哪怕几句话也很有用。
 
-## DSH 0.3.0-rc.1 按需加载
+## DSH 0.4.0-rc.1 按需加载
 
 在 MCP 管理页把指定服务器的「加载模式」设为「按需加载」，或在
 `.dsh/mcp.json` 的 `mcpServers` 条目中添加 `"mode": "lazy"`。

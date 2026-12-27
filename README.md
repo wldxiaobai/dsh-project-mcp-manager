@@ -13,7 +13,7 @@ dsh process, and tool visibility follows the session's original project
 entries — main sidebar and settings sidebar — both opening the same panel). The UI is
 enabled by default and can be disabled independently; the loader keeps working.
 
-**Eager capability boundary** (dsh ≥ 0.3.0-rc.1): the official client owns the
+**Eager capability boundary** (dsh ≥ 0.4.0-rc.1): the official client owns the
 protocol, reconnect, tool names, resources, and server instructions. Shipped
 profiles already mount shared MCP resource tools, and Web/Desktop include
 `@deepseek-ai/dsh-mcp-manager` for profile-wide MCP management. Official
@@ -34,6 +34,7 @@ official profile HMR. **Transport types are decided by the official client.**
 
 | Plugin | dsh |
 |---|---|
+| v0.15.x | `0.4` line, from `0.4.0-rc.1` (`engines.dsh`: `^0.4.0-rc.1`) |
 | v0.14.x | `0.3` line, from `0.3.0-rc.1` (`engines.dsh`: `^0.3.0-rc.1`) |
 | v0.11.x – v0.13.x | `0.2` line, from `0.2.2-rc.1` (`engines.dsh`: `^0.2.2-rc.1`) |
 | v0.10.x | `0.2.1-rc.2` – `0.2.1-rc.5` |
@@ -46,7 +47,7 @@ Bugs, host mismatches, or ideas belong in
 [Issues](https://github.com/wldxiaobai/dsh-project-mcp-manager/issues) — even a
 short report helps.
 
-## Lazy loading on DSH 0.3.0-rc.1
+## Lazy loading on DSH 0.4.0-rc.1
 
 Choose **Lazy** for a server in MCP Manager, or add `"mode": "lazy"` to
 its entry under `mcpServers` in `.dsh/mcp.json`. In a managed `mcp.yml`
