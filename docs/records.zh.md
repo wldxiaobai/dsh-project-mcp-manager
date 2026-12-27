@@ -26,6 +26,7 @@
 
 ## 发布说明
 
+[v0.15.0](releases/v0.15.0.md) ·
 [v0.14.1](releases/v0.14.1.md) ·
 [v0.14.0](releases/v0.14.0.md) ·
 [v0.13.0](releases/v0.13.0.md) ·
