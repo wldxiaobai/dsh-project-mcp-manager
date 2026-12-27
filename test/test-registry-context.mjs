@@ -383,7 +383,7 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
   }
 }
 
-// 真 Cordis 4.2：根只给 run_code 时，经隔离 mountContext + 独立 McpClientHost 挂载的
+// 真 Cordis 4.3：根只给 run_code 时，经隔离 mountContext + 独立 McpClientHost 挂载的
 // 子实例仍能跟踪完整注册/注销并维持跨工作区与多级子代理隔离。
 {
   const dir = await mkdtemp(join(tmpdir(), "dsh-mcp-ptc-"));
@@ -453,7 +453,7 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     await child.dispose();
     assert.equal(active.size, 0);
     assert.ok(!registry.registeredToolIds().includes("mcp__tracked__read"));
-    pass("Cordis 4.2 routes child registrations through the tracked tools service under a PTC root");
+    pass("Cordis 4.3 routes child registrations through the tracked tools service under a PTC root");
   } finally {
     await plugin.dispose();
     process.chdir(saved);
