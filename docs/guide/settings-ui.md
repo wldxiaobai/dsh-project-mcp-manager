@@ -162,10 +162,10 @@ offers **Revoke trust**. See [workspace trust](trust.md).
 
 The header also carries short tags such as `MCP 3.4k` and `Results 1.2k`: roughly
 how many tokens of MCP tool definitions the **current session** sends with every
-request, and how many tokens of MCP tool results it still keeps in context. The
-"current session" prefers the host's selected session, then the session of the
-latest top-level user turn — switching sessions within a workspace or running a
-subagent never moves the tags onto a different session. Each tag shows only its
+request, and how many tokens of MCP tool results it still keeps in context. Each
+browser follows its own main conversation. If none is selected, the host prefers
+the session of the latest top-level user turn. Selecting a session for these
+estimates does not change the workspace used for edits. Each tag shows only its
 number; clicking it opens the detail:
 
 - the definition estimate is `ceil(characters / 4) + 4`, the same heuristic the
