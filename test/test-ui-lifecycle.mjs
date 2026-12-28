@@ -56,8 +56,8 @@ function mockProjectMcp(options = {}) {
       if (failMode !== undefined) throw new Error(failMode);
       return Promise.resolve(options.modePath ?? String.raw`D:\work\.dsh\mcp.yml`);
     },
-    contextCost: () => options.contextCost ?? {
-      sessionId: "mock-session",
+    contextCost: (sessionId) => options.contextCost ?? {
+      sessionId: sessionId ?? "mock-session",
       tools: 2,
       estTokens: 1200,
       level: "ok",
@@ -65,8 +65,8 @@ function mockProjectMcp(options = {}) {
       warnTokens: 5000,
       alertTokens: 10000
     },
-    resultCost: () => options.resultCost ?? {
-      sessionId: "mock-session",
+    resultCost: (sessionId) => options.resultCost ?? {
+      sessionId: sessionId ?? "mock-session",
       calls: 1,
       estTokens: 800,
       contextWindow: 200000,
@@ -158,9 +158,9 @@ function assertRoutes(connection) {
   }
 }
 
-async function readState(connection) {
+async function readState(connection, query = "") {
   const { route } = connection.routes.get("/api/project-mcp/state");
-  const response = await route.fetch(new Request("http://localhost" + route.path));
+  const response = await route.fetch(new Request("http://localhost" + route.path + query));
   assert.equal(response.status, 200);
   return response.json();
 }
@@ -288,6 +288,14 @@ async function assertClosed(stream) {
     assert.equal(focused.activeProjectKey, projectKeyOf(String.raw`D:\work`),
       "the workspace identity is the host's projectKeyOf(), not a browser-side guess");
     assert.equal(focused.trust.trusted, true, "inherit trusts every workspace");
+    const selected = await readState(connection, "?sessionId=other%2Bsession");
+    assert.equal(selected.contextCost.sessionId, "other+session");
+    assert.equal(selected.resultCost.sessionId, "other+session");
+    assert.equal(selected.activeProject, focused.activeProject);
+    assert.deepEqual(selected.writeTargets, focused.writeTargets);
+    assert.deepEqual(selected.trust, focused.trust);
+    assert.equal((await readState(connection)).contextCost.sessionId, "mock-session", "a selection is local to one request");
+    assert.equal((await readState(connection, "?sessionId=")).resultCost.sessionId, "mock-session");
 
     mcp.setTrust({ mode: "allowlist", required: true, trusted: false, store: String.raw`C:\mock\.dsh\mcp-trust.json` });
     const untrusted = await readState(connection);

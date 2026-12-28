@@ -192,6 +192,7 @@ export function fakeCtx() {
     get agents() {
       return {
         list: () => agents,
+        get: (id) => agents.find((agent) => agent.id === id),
         isOwnedBy: () => false
       };
     }

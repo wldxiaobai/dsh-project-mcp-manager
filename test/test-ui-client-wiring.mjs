@@ -52,7 +52,7 @@ assert.equal(definition?.id, "dsh-project-mcp-ui", "the bundle declares its modu
 assert.match(definition.meta().stylesheets["src/client/style.ts"].text(), /\.dsh-mcp-ui\s*\{/, "the renderer receives the panel stylesheet");
 
 const stub = () => null;
-// Components are never rendered here; named imports only need to resolve.
+// The entry shells render only their child elements; the primitives need not be mounted.
 const primitives = new Proxy({}, { get: () => stub });
 const client = definition.factory((id) => {
   if (id === "react") return react;
@@ -172,6 +172,29 @@ const ALL_KEYS = [
   assert.deepEqual(keys(h.entries), ALL_KEYS, "all entries default to visible, plus the General row");
   assert.deepEqual(h.entries.get("main:project-mcp").options.key, "project-mcp");
   pass("apply registers two entries and both config rows by default");
+}
+
+{
+  const h = harness();
+  client.apply(h.ctx);
+  const byId = {
+    recent: { id: "recent", retainedBy: { recentViews: 1 } },
+    main: { id: "main", retainedBy: { mainView: 1 } }
+  };
+  const props = { t: (id) => id, useSessions: (select) => select({ byId }) };
+  const check = (expected) => {
+    const page = h.entries.get("main:project-mcp").component(props);
+    const panel = page.props.children.props.children.at(-1);
+    const section = h.entries.get("settings.section:project-mcp").component(props);
+    assert.equal(panel.props.sessionId, expected);
+    assert.equal(section.props.sessionId, expected);
+  };
+  check("main");
+  byId.main.retainedBy.mainView = 0;
+  check(undefined);
+  byId.recent.retainedBy.mainView = 1;
+  check("recent");
+  pass("both entry shells follow the browser's main view and ignore merely retained history");
 }
 
 {
