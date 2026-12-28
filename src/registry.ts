@@ -99,7 +99,7 @@ import {
   type McpScopeInfo,
   type McpServerView
 } from "./model.js";
-import { listedToolDefinitions, mcpToolBudgetStats, mcpToolCount, parseToolBudgetWarn, schemaToolId } from "./status.js";
+import { listedToolDefinitions, mcpToolBudgetStats, mcpToolCount, parseToolBudgetWarn, readToolDefinitions, schemaToolId } from "./status.js";
 import {
   emptyTrustDocument,
   isTrustedIn,
@@ -3340,35 +3340,12 @@ export class ProjectMcpRegistry {
    * 但仍扣除本项目不可见的 Lazy 代理，不按配置数量合成 schema。
    */
   private schemasForAgent(agent: any): unknown[] {
-    const read = (registry: any, scope: any): unknown[] | undefined => {
-      if (registry === undefined) return undefined;
-      if (typeof registry.getAll === "function") {
-        const list = registry.getAll(scope);
-        return Array.isArray(list) ? list : undefined;
-      }
-      if (typeof registry.schemas === "function") {
-        const list = registry.schemas(scope);
-        return Array.isArray(list) ? list : undefined;
-      }
-      return undefined;
-    };
-    const scoped = this.agentTools(agent);
-    if (scoped !== undefined) {
-      try {
-        const list = read(scoped, agent);
-        if (list !== undefined) return list;
-      } catch {
-        // 落到全局视图
-      }
-    }
-    try {
-      const list = read(this.ctx?.tools, agent) ?? [];
-      const project = this.agentProjects.get(agent?.id);
-      if (this.visibleLazyMounts(project).length > 0) return list;
-      return list.filter((schema) => !isLazyToolName(schemaToolId(schema)));
-    } catch {
-      return [];
-    }
+    const scoped = readToolDefinitions(this.agentTools(agent), agent);
+    if (scoped !== undefined) return scoped;
+    const list = readToolDefinitions(this.ctx.tools, agent) ?? [];
+    const project = this.agentProjects.get(agent?.id);
+    if (this.visibleLazyMounts(project).length > 0) return list;
+    return list.filter((schema) => !isLazyToolName(schemaToolId(schema)));
   }
 
   /**

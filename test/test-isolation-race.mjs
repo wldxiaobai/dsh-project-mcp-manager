@@ -70,7 +70,7 @@ function fakeCtx() {
       if (typeof callback === "function") disposers.push(callback);
     },
     logger: { warn() {}, error() {}, info() {} },
-    tools: { schemas: () => schemas, getAll: () => (typeof ctx.tools.schemas === "function" ? ctx.tools.schemas() : schemas) },
+    tools: { getAll: () => schemas },
     holdFibers: false,
     held: [],
     holdDispose: false,

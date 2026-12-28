@@ -44,7 +44,7 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
   process.chdir(dirMode);
   const ctxMode = fakeCtx();
   ctxMode.tools.register = () => () => {};
-  ctxMode.tools.schemas = () => [];
+  ctxMode.tools.getAll = () => [];
   ctxMode.agentsList.push(fakeAgent("session-mode", projMode));
   const registryMode = new ProjectMcpRegistry(ctxMode, {
     globalNames: async () => [],
@@ -178,7 +178,7 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     });
     const costAgent = fakeAgent("session-cost", projCost);
     // 会话作用域视图：本插件已经按 deny 过滤后的那一份；宿主工具不在统计里。
-    costAgent.ctx.tools.schemas = () => [
+    costAgent.ctx.tools.getAll = () => [
       { name: "mcp__alpha__read_file", description: "Read a file", parameters: { type: "object", properties: { path: { type: "string" } } } },
       { name: "mcp__alpha__write_file", description: "Write a file", parameters: { type: "object", properties: {} } },
       { name: "bash", description: "Host shell", parameters: { type: "object", properties: {} } }
@@ -200,13 +200,13 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     assert.deepEqual([missing.sessionId, missing.tools, missing.level], ["no-such-session", 0, "ok"]);
 
     // deny 之后同一个会话的占用必须下降：统计口径跟随会话可见性。
-    costAgent.ctx.tools.schemas = () => [
+    costAgent.ctx.tools.getAll = () => [
       { name: "mcp__alpha__read_file", description: "Read a file", parameters: { type: "object", properties: {} } }
     ];
     assert.equal(registryCost.contextCost().tools, 1, "the scoped view is read on every query");
 
     // 超过阈值时 level 升级，页面据此换配色与图标。
-    costAgent.ctx.tools.schemas = () => [
+    costAgent.ctx.tools.getAll = () => [
       { name: "mcp__alpha__big", description: "x".repeat(40000), parameters: { type: "object", properties: {} } }
     ];
     assert.equal(registryCost.contextCost().level, "alert", "40k characters is well past 10k estimated tokens");
@@ -295,8 +295,8 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     const agentB = fakeAgent("sel-b", projSel);
     agentA.session.id = "sel-a";
     agentB.session.id = "sel-b";
-    agentA.ctx.tools.schemas = () => [{ name: "mcp__alpha__read", description: "Read", parameters: { type: "object", properties: {} } }];
-    agentB.ctx.tools.schemas = () => [
+    agentA.ctx.tools.getAll = () => [{ name: "mcp__alpha__read", description: "Read", parameters: { type: "object", properties: {} } }];
+    agentB.ctx.tools.getAll = () => [
       { name: "mcp__alpha__read", description: "Read", parameters: { type: "object", properties: {} } },
       { name: "mcp__alpha__write", description: "Write", parameters: { type: "object", properties: {} } }
     ];
@@ -342,7 +342,7 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     agentPtc.session.id = "sel-ptc";
     agentPtc.session.requestHeader = () => ({ tools: [{ name: "run_code" }, { name: "mcp__alpha__read" }] });
     agentPtc.session.requestContext = () => ({ contextWindow: 200000 });
-    agentPtc.ctx.tools.schemas = () => [{ name: "mcp__alpha__read", description: "x".repeat(40000), parameters: { type: "object", properties: {} } }];
+    agentPtc.ctx.tools.getAll = () => [{ name: "mcp__alpha__read", description: "x".repeat(40000), parameters: { type: "object", properties: {} } }];
     agentPtc.session.deriveMessages = () => [
       { role: "assistant", content: [{ type: "tool-call", id: "c1", name: "mcp__alpha__read", arguments: "{}" }] },
       { role: "tool", toolCallId: "c1", content: [{ type: "text", text: "x".repeat(40000) }] }

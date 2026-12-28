@@ -34,8 +34,7 @@ assert.match(registry, /this\.mcpHost\.mount\(built\.config\)/);
 assert.match(registry, /instance\.ready\.then\(/);
 assert.doesNotMatch(registry, /ctx\.plugin\(mcpClient/);
 assert.doesNotMatch(registry, /state\.fiber\b/);
-assert.match(status, /toolsLayer\.getAll\(\)/, "0.3+ tool inspection uses getAll()");
-assert.match(status, /toolsLayer\.schemas\(\)/, "0.2 fallback is retained");
+assert.doesNotMatch(status + registry, /\.schemas\s*\(/, "the 0.2 tool API has retired");
 
 assert.doesNotMatch(uiClient, /settings\.plugins\.tab/, "the removed 0.2 slot must not be registered");
 assert.doesNotMatch(uiEntries, /settings\.plugins\.tab|settingsTab/, "entries metadata must not name the removed slot/tab");

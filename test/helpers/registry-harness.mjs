@@ -138,10 +138,7 @@ export function fakeCtx() {
     },
     logger: { warn() {}, error() {}, info() {} },
     tools: {
-      schemas: () => schemas,
-      // Test fixtures may replace `schemas` after construction; keep the 0.3
-      // face delegating to that same observation seam.
-      getAll: () => (typeof ctx.tools.schemas === "function" ? ctx.tools.schemas() : schemas)
+      getAll: () => schemas
     },
     holdFibers: false,
     held: [],

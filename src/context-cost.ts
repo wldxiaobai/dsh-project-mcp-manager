@@ -21,22 +21,8 @@
 import { schemaToolId as toolNameOf } from "./status.js";
 import { LAZY_PROXY_GROUP_NAME, isLazyToolName } from "./lazy/tool-names.js";
 
+export { CODE_MODE_TOOL_NAME, isCodeModeTools } from "./status.js";
 export const MCP_TOOL_PREFIX = "mcp__";
-/**
- * 代码模式（PTC）执行器对外暴露的唯一工具名。宿主把它列为保留名（注册/限制
- * 都会拒绝），所以某次请求的 `tools` 里出现它就等价于该会话走 PTC。这里镜像
- * 宿主常量、不新增依赖；判定只读请求头，不触碰执行器私有接口。
- */
-export const CODE_MODE_TOOL_NAME = "run_code";
-
-/**
- * 某次请求的工具列表是否来自代码模式（PTC）执行器。`run_code` 是保留名，
- * 原生执行器不会注册它，因此出现即判定为代码模式。只读、不抛错。
- */
-export function isCodeModeTools(tools: readonly unknown[] | undefined): boolean {
-  if (!Array.isArray(tools)) return false;
-  return tools.some((tool) => (tool as { name?: unknown } | null)?.name === CODE_MODE_TOOL_NAME);
-}
 /** 提醒阈值：达到后抬头标签变为提醒色。 */
 export const CONTEXT_COST_WARN_TOKENS = 5_000;
 /** 警告阈值：达到后标签变为警告色并加警告图标。 */
