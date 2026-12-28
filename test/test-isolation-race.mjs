@@ -3,6 +3,7 @@
 // 运行：node test/test-isolation-race.mjs（依赖 lib/，先 npm run build:core）。
 // 与 test-registry.mjs 不同：本文件逐场景收集失败而非 fail-fast，便于一次跑完看全貌。
 import assert from "node:assert/strict";
+import { McpClientHost } from "@deepseek-ai/dsh-mcp-client";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -94,8 +95,8 @@ function fakeCtx() {
       mounts.push(config);
       return fiber;
     },
-    /** 0.3 McpClientHost face; same mount/dispose expectations as the old plugin fiber. */
     mcpHost: {
+      validate: McpClientHost.prototype.validate,
       mount(config) {
         let resolveReady;
         const instance = {

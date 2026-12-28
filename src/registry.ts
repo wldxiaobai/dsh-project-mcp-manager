@@ -315,11 +315,13 @@ export interface ProjectMcpRegistryOptions {
    * `$DSH_HOME/mcp-trust.json` 里记录的 workspace，其余连文件都不读。
    */
   projectTrust?: ProjectTrustMode;
-  /** 0.3 MCP client host (created by the plugin entry); mounts/disposes server instances. */
-  mcpHost?: Pick<McpClientHost, "mount">;
+  /** 测试或嵌入时可直接提供宿主。 */
+  mcpHost?: ManagedMcpHost;
   /** 由 registry 在其隔离后的 mountContext 上构造 McpClientHost（含 tools 注册追踪与 mcpClientHost 隔离）。 */
-  createMcpHost?: (hostCtx: Context) => Pick<McpClientHost, "mount">;
+  createMcpHost?: (hostCtx: Context) => ManagedMcpHost;
 }
+
+type ManagedMcpHost = Pick<McpClientHost, "validate" | "mount">;
 
 interface ProjectEntry {
   projectRoot: string;
@@ -938,7 +940,7 @@ function inputFromAddDraft(source: McpRowSource, draft: McpAddDraft): unknown {
 export class ProjectMcpRegistry {
   private readonly ctx: any;
   private readonly providers: ProjectMcpRegistryOptions;
-  private readonly mcpHost: Pick<McpClientHost, "mount">;
+  private readonly mcpHost: ManagedMcpHost;
 
   /** projectKey → 项目条目（含已装载服务器）。 */
   private readonly projects = new Map<string, ProjectEntry>();
@@ -2648,18 +2650,24 @@ export class ProjectMcpRegistry {
       return { skip: "env-invalid" } as const;
     }
     input = revalidated.data;
-    const configInput: any = { ...input, serverName: effectiveName };
-    if (input.transport === "stdio") {
-      if (typeof input.cwd === "string" && input.cwd !== "") {
+    const configInput = toOfficialConfig({ ...input, serverName: effectiveName });
+    if (configInput.transport === "stdio") {
+      if (configInput.cwd) {
         // 项目层相对 cwd 以项目根为基准；全局层以宿主工作目录为基准。
-        configInput.cwd = resolve(container.projectRoot === "" ? process.cwd() : container.projectRoot, input.cwd);
+        configInput.cwd = resolve(container.projectRoot || process.cwd(), configInput.cwd);
       } else if (container.scope === "project") {
         // 文档语义：项目层空 cwd = 项目根（手写 yml/json 行可整个省略 cwd）；
         // 全局层空 cwd 保持继承宿主工作目录，不改写。
         configInput.cwd = container.projectRoot;
       }
     }
-    return { config: toOfficialConfig(configInput), mode: input.mode } as const;
+    // 传输字段已展开，校验器异常可能包含明文；只记录行标识。
+    try {
+      const config = this.mcpHost.validate(configInput, ["mcp", effectiveName]);
+      return { config, mode: input.mode } as const;
+    } catch {
+      throw new Error(`MCP 客户端配置校验失败：${effectiveName}`);
+    }
   }
 
   /** 登记装载中状态，并把 fiber 的 settle 结果回写到状态、诊断与会话过滤。 */

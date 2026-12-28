@@ -91,6 +91,9 @@ pass("managed row id round-trips through serverName");
 
 // 5. toPatchRow enabled/disabled
 const enabledRow = toPatchRow(stdio, true);
+for (const key of ["closeTimeoutMs", "expandTemplates", "toolLoading", "catalogDescriptionMaxLength", "maxInstructionBytes"]) {
+  assert.equal(Object.hasOwn(enabledRow.config, key), false, `${key} is a runtime default, not a managed field`);
+}
 assert.equal(enabledRow.disabled, undefined);
 assert.equal(enabledRow.name, "@deepseek-ai/dsh-mcp-client");
 const disabledRow = toPatchRow(stdio, false);
