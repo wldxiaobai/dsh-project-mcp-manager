@@ -30,7 +30,7 @@ assert.ok(ui.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-settings"));
 assert.match(index, /import \{ McpClientHost \} from "@deepseek-ai\/dsh-mcp-client"/);
 assert.match(index, /new McpClientHost\(/);
 assert.match(index, /createMcpHost:/);
-assert.match(registry, /this\.mcpHost\.mount\(built\.config as any\)/);
+assert.match(registry, /this\.mcpHost\.mount\(built\.config\)/);
 assert.match(registry, /instance\.ready\.then\(/);
 assert.doesNotMatch(registry, /ctx\.plugin\(mcpClient/);
 assert.doesNotMatch(registry, /state\.fiber\b/);

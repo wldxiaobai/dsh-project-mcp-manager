@@ -47,6 +47,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { access, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { Context } from "@deepseek-ai/cordis";
+import type { McpClientHost, McpConnectionStatusHandle, McpServerInstance } from "@deepseek-ai/dsh-mcp-client";
 import { PROJECT_MCP_UPDATED_EVENT } from "./service.js";
 import { extractManagedRows, readPatchFile, updateManagedRows, withPatchLock, MCP_PLUGIN_NAME, type PatchRow } from "./mcp-file.js";
 import {
@@ -236,10 +237,10 @@ export interface ProjectServerState {
   row: PatchRow;
   /** 行来源（遮蔽优先序见模块注释）；旧调用方可缺省。 */
   source?: McpRowSource;
-  /** 0.3 McpClientHost instance (ready/dispose); replaced the 0.2 ctx.plugin fiber. */
-  instance?: any;
-  /** 0.3 connection status handle; its connected toolCount is root-independent. */
-  status?: any;
+  /** Eager 挂载实例；Lazy 行由 lazy 持有连接。 */
+  instance?: McpServerInstance;
+  /** 不依赖当前工具根的连接状态。 */
+  status?: McpConnectionStatusHandle;
   lazy?: LazyConnections;
   phase: ProjectServerPhase;
   error?: string;
@@ -315,9 +316,9 @@ export interface ProjectMcpRegistryOptions {
    */
   projectTrust?: ProjectTrustMode;
   /** 0.3 MCP client host (created by the plugin entry); mounts/disposes server instances. */
-  mcpHost?: any;
+  mcpHost?: Pick<McpClientHost, "mount">;
   /** 由 registry 在其隔离后的 mountContext 上构造 McpClientHost（含 tools 注册追踪与 mcpClientHost 隔离）。 */
-  createMcpHost?: (hostCtx: any) => any;
+  createMcpHost?: (hostCtx: Context) => Pick<McpClientHost, "mount">;
 }
 
 interface ProjectEntry {
@@ -937,7 +938,7 @@ function inputFromAddDraft(source: McpRowSource, draft: McpAddDraft): unknown {
 export class ProjectMcpRegistry {
   private readonly ctx: any;
   private readonly providers: ProjectMcpRegistryOptions;
-  private readonly mcpHost: any;
+  private readonly mcpHost: Pick<McpClientHost, "mount">;
 
   /** projectKey → 项目条目（含已装载服务器）。 */
   private readonly projects = new Map<string, ProjectEntry>();
@@ -2609,9 +2610,9 @@ export class ProjectMcpRegistry {
       });
       return undefined;
     }
-    let instance: any;
+    let instance: McpServerInstance;
     try {
-      instance = this.mcpHost.mount(built.config as any);
+      instance = this.mcpHost.mount(built.config);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await container.diag({ kind: "plugin-throw", effectiveName, error: message });
@@ -2662,7 +2663,7 @@ export class ProjectMcpRegistry {
   }
 
   /** 登记装载中状态，并把 fiber 的 settle 结果回写到状态、诊断与会话过滤。 */
-  private trackMount(container: MountContainer, item: DesiredProjectRow, effectiveName: string, instance: any) {
+  private trackMount(container: MountContainer, item: DesiredProjectRow, effectiveName: string, instance: McpServerInstance) {
     const state: ProjectServerState = {
       projectRoot: container.projectRoot,
       scope: container.scope,
@@ -2675,7 +2676,7 @@ export class ProjectMcpRegistry {
     };
     container.servers.set(item.rawName, state);
     instance.ready.then(
-      (status: any) => {
+      (status) => {
         if (!container.isCurrent(state)) return;
         state.status = status;
         state.phase = "active";
@@ -2740,7 +2741,7 @@ export class ProjectMcpRegistry {
   /** Root-independent tool count from the 0.3 status handle; undefined when unavailable. */
   private instanceToolCount(state: ProjectServerState): number | undefined {
     try {
-      const status = state.status?.current?.();
+      const status = state.status?.current();
       if (status?.state === "connected" && typeof status.toolCount === "number") return status.toolCount;
     } catch {
       // status handle unavailable; fall back to the tool face
