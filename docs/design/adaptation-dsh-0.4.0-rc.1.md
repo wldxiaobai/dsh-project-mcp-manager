@@ -62,7 +62,7 @@
 
 ## 适配后重构（PR #41，2026-12-28）
 
-v0.15.0 发布提交之后，`refactor/dsh-0.4-apis` 把上文核对过的官方 API 真正用进代码。对外服务面、配置格式、信任门与会话隔离不变；管理页有一处可见变化（第四条）。CHANGELOG 记在 `[Unreleased]`。
+release 提交（`4b5b780`，2026-12-27）之后、`v0.15.0` 打 tag 之前，`refactor/dsh-0.4-apis`（PR #41）把上文核对过的官方 API 真正用进代码，并一并纳入 v0.15.0。对外服务面、配置格式、信任门与会话隔离不变；管理页有一处可见变化（第四条）。CHANGELOG 记在 `[0.15.0]`，发布说明见 [v0.15.0](../releases/v0.15.0.md)。
 
 - **挂载走官方校验器**：`toOfficialConfig()` 改为返回官方 `ConfigInput`，只投影插件支持的字段；`closeTimeoutMs` / `expandTemplates` / `toolLoading` / `catalogDescriptionMaxLength` 等运行时默认值不再由插件镜像，交给 `McpClientHost.validate()` 补齐后再 `mount()`。被官方校验器拒绝的行以 `config-invalid` 跳过，诊断只记 `MCP 客户端配置校验失败：<生效名>`——传输字段此时已展开，校验器原文可能含明文凭据，不回显；`mount()` 本身抛错才记 `plugin-throw`。`ProjectServerState.instance` / `status` 改用官方 `McpServerInstance` / `McpConnectionStatusHandle` 类型。
 - **工具面观测只剩 `getAll()`**：`readToolDefinitions()` / `observeToolFace()` 统一只读 `tools.getAll()`，删掉 0.2 的 `schemas()` 回退（`engines.dsh` 已是 0.4 线）；`CODE_MODE_TOOL_NAME` / `isCodeModeTools()` 移到 `src/status.ts`，`context-cost.ts` 再导出。

@@ -7,55 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- The MCP page's `MCP` / `Results` context-cost tags now follow the session
-  selected in that browser's main view. The UI reads it through the DSH 0.4
-  global `useSessions` view (`retainedBy.mainView`) and passes it as
-  `?sessionId=` on the state route; switching sessions only re-reads state and
-  keeps the event stream and form drafts. The registry drops the cold-start
-  focus alignment that read `sessions.list().current` (DSH 0.4 has no
-  host-side "selected" session — the selection belongs to each browser), keys
-  the definition/result occupancy signatures per session so several browsers
-  can watch different sessions, and `contextCost(sessionId)` /
-  `resultCost(sessionId)` with an explicit id that is not online return zero
-  values instead of falling back to another session. The active workspace,
-  trust state and write targets stay host-determined. Guides updated
-  (`how-it-works`, `service`, `settings-ui`).
-
-### Changed
-
-- Mounting goes through the official `McpClientHost` API instead of
-  plugin-side mirrors. `toOfficialConfig()` returns the official `ConfigInput`
-  with only the fields this plugin supports; `McpClientHost.validate()` fills
-  the runtime defaults (`closeTimeoutMs`, `expandTemplates`, `toolLoading`,
-  `catalogDescriptionMaxLength`) before `mount()`. A row the official
-  validator rejects is skipped as `config-invalid` with a generic
-  `MCP 客户端配置校验失败：<effectiveName>` diagnostic — transport fields are
-  already expanded at that point, so the validator's own text is not echoed.
-  `ProjectServerState.instance` / `status` are typed as the official
-  `McpServerInstance` / `McpConnectionStatusHandle`.
-- Tool observation reads `tools.getAll()` only; the DSH 0.2 `tools.schemas()`
-  fallback is removed (`readToolDefinitions()` and `observeToolFace()` in
-  `src/status.ts`, which also owns `CODE_MODE_TOOL_NAME` / `isCodeModeTools()`).
-- `resultCost()` calls `@deepseek-ai/dsh-token-meter/estimate`
-  (`estimateMessage`, `estimateContent`, `ROLE_OVERHEAD`) directly instead of
-  hand-mirroring its heuristic; `@deepseek-ai/dsh-token-meter@0.4.0-rc.1` is a
-  new exact runtime dependency (added to `minimumReleaseAgeExclude`). Non-standard
-  messages still degrade to the tolerant per-block price; tool-definition
-  pricing is unchanged.
-- Tests follow: the lazy naming parity test passes the official `Config` so
-  `closeTimeoutMs` is filled; registry/UI tests assert the per-session
-  signatures and the `?sessionId=` wiring. Details in the
-  [DSH 0.4 adaptation record](docs/design/adaptation-dsh-0.4.0-rc.1.md)
-  (post-adaptation refactor section).
-
-## [0.15.0] - 2026-12-27
+## [0.15.0] - 2026-12-29
 
 Versioned together with `dsh-project-mcp-ui` 0.15.0. Adapts the plugin to the
-DSH **0.4** line. The `projectMcp` service surface, configuration format,
-project trust checks, session isolation and the MCP Manager page are unchanged;
-existing MCP configuration files need no conversion.
+DSH **0.4** line and then converges on the official 0.4 APIs
+([#41](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/41)). The
+`projectMcp` service surface, configuration format, project trust checks and
+session isolation are unchanged, and so is the MCP Manager page's layout; its
+context-cost tags now follow the session selected in that browser (see Fixed).
+Existing MCP configuration files need no conversion.
 
 ### Changed
 
@@ -84,6 +44,46 @@ existing MCP configuration files need no conversion.
   registered tool names remains necessary and the fail-closed fallback is
   driven by real throws (unscoped context, empty filter, `run_code`).
   Documentation and comments only.
+- Mounting goes through the official `McpClientHost` API instead of
+  plugin-side mirrors. `toOfficialConfig()` returns the official `ConfigInput`
+  with only the fields this plugin supports; `McpClientHost.validate()` fills
+  the runtime defaults (`closeTimeoutMs`, `expandTemplates`, `toolLoading`,
+  `catalogDescriptionMaxLength`) before `mount()`. A row the official
+  validator rejects is skipped as `config-invalid` with a generic
+  `MCP 客户端配置校验失败：<effectiveName>` diagnostic — transport fields are
+  already expanded at that point, so the validator's own text is not echoed.
+  `ProjectServerState.instance` / `status` are typed as the official
+  `McpServerInstance` / `McpConnectionStatusHandle`.
+- Tool observation reads `tools.getAll()` only; the DSH 0.2 `tools.schemas()`
+  fallback is removed (`readToolDefinitions()` and `observeToolFace()` in
+  `src/status.ts`, which also owns `CODE_MODE_TOOL_NAME` / `isCodeModeTools()`).
+- `resultCost()` calls `@deepseek-ai/dsh-token-meter/estimate`
+  (`estimateMessage`, `estimateContent`, `ROLE_OVERHEAD`) directly instead of
+  hand-mirroring its heuristic; `@deepseek-ai/dsh-token-meter@0.4.0-rc.1` is a
+  new exact runtime dependency (added to `minimumReleaseAgeExclude`). Non-standard
+  messages still degrade to the tolerant per-block price; tool-definition
+  pricing is unchanged.
+- Tests follow the refactor: the lazy naming parity test passes the official
+  `Config` so `closeTimeoutMs` is filled; registry/UI tests assert the
+  per-session signatures and the `?sessionId=` wiring. Details in the
+  [DSH 0.4 adaptation record](docs/design/adaptation-dsh-0.4.0-rc.1.md)
+  (post-adaptation refactor section).
+
+### Fixed
+
+- The MCP page's `MCP` / `Results` context-cost tags now follow the session
+  selected in that browser's main view instead of a host-side guess. The UI
+  reads it through the DSH 0.4 global `useSessions` view
+  (`retainedBy.mainView`) and passes it as `?sessionId=` on the state route;
+  switching sessions only re-reads state and keeps the event stream and form
+  drafts. The registry drops the cold-start focus alignment that read
+  `sessions.list().current` (DSH 0.4 has no host-side "selected" session — the
+  selection belongs to each browser), keys the definition/result occupancy
+  signatures per session so several browsers can watch different sessions, and
+  `contextCost(sessionId)` / `resultCost(sessionId)` with an explicit id that
+  is not online return zero values instead of falling back to another session.
+  The active workspace, trust state and write targets stay host-determined.
+  Guides updated (`how-it-works`, `service`, `settings-ui`).
 
 ## [0.14.1] - 2026-12-23
 
