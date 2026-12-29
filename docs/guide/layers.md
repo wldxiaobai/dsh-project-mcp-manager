@@ -32,7 +32,9 @@ managed yml of the same scope and leaves the original file unchanged.
 - Project-layer rows: each project mounts its own `mcp-client` instance, made
   visible only to sessions whose original project (`session.header.cwd`) is
   that project via `tools.restrict({ deny })`. Changing the execution directory
-  does not retarget this visibility.
+  does not retarget this visibility. `<projectRoot>` is the nearest `.git`
+  ancestor of the session cwd; the other directories of a DSH 0.4
+  multi-directory workspace are not discovered (see [how it works](how-it-works.md)).
 - User-layer rows: **exactly one connection at the host level**, independent of
   the number of projects, visible to every session; no more per-project
   fan-out. An empty `cwd` inherits the host working directory (an empty

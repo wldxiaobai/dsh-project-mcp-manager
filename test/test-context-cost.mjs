@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { estimateToolsTokens } from "@deepseek-ai/dsh-token-meter/estimate";
 import {
   CODE_MODE_TOOL_NAME,
   CONTEXT_COST_ALERT_TOKENS,
@@ -214,6 +215,16 @@ test("estimateMessageTokens mirrors the token-meter per-message heuristic", () =
   assert.equal(estimateMessageTokens({ role: "tool", content: [] }), 4, "an empty result still keeps role framing");
   assert.equal(estimateMessageTokens({ role: "system", content: [] }), 0, "an empty system prompt prices as 0");
   assert.equal(estimateMessageTokens({ role: "system", content: [{ type: "text", text: "12345678" }] }), 6, "system text has no per-block overhead");
+  const system = (...texts) => estimateMessageTokens({ role: "system", content: texts.map(text => ({ type: "text", text })) });
+  assert.equal(system("   ", "\n"), 0);
+  assert.equal(system(" 1234 ", "", " 5678 "), 7, "trim, skip blanks and add paragraph separators");
+  assert.equal(estimateMessageTokens({ role: "tool", content: [null, { type: "text", text: 123 }, { type: "text", text: "ok" }] }), 17);
+});
+
+test("schema cost reuses the displayed length and agrees with DSH", () => {
+  for (const tools of [[], [schema("mcp__a__read", "中文描述")], [schema("mcp__a__read"), schema("mcp__b__edit")]]) {
+    assert.equal(mcpContextCost({ sessionId: "cost", schemas: tools }).estTokens, estimateToolsTokens({ tools }));
+  }
 });
 
 test("mcpResultCost attributes Eager, Lazy and shared proxy results", () => {

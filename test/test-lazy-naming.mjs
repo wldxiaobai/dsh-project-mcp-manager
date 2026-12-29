@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { Context } from "@deepseek-ai/cordis";
-import { apply } from "@deepseek-ai/dsh-mcp-client";
+import { apply, Config } from "@deepseek-ai/dsh-mcp-client";
 import { allowedTools, eagerToolName } from "../lib/lazy/proxies.js";
 
 /**
@@ -115,7 +115,7 @@ let fixture;
 let fiber;
 try {
   fixture = await startMcpFixture();
-  fiber = ctx.plugin({ inject: ["tools"], apply }, {
+  fiber = ctx.plugin({ inject: ["tools"], Config, apply }, {
     serverName: SERVER,
     transport: "streamable-http",
     url: fixture.url,

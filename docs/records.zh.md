@@ -6,6 +6,7 @@
 
 ## 宿主适配
 
+- [dsh 0.4 适配记录](design/adaptation-dsh-0.4.0-rc.1.md)
 - [dsh 0.3 适配记录](design/adaptation-dsh-0.3.0-rc.1.md)
 - [dsh 0.2.2-rc.1 适配记录](design/adaptation-dsh-0.2.2-rc.1.md)
 - [dsh 0.2.1-rc.5 适配记录](design/adaptation-dsh-0.2.1-rc.5.md)
@@ -25,6 +26,7 @@
 
 ## 发布说明
 
+[v0.15.0](releases/v0.15.0.md) ·
 [v0.14.1](releases/v0.14.1.md) ·
 [v0.14.0](releases/v0.14.0.md) ·
 [v0.13.0](releases/v0.13.0.md) ·

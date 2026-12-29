@@ -36,36 +36,34 @@ export interface ToolFaceObservation {
   reason: "unavailable" | "code-mode" | null;
 }
 
-const RUN_CODE_TOOL_NAME = "run_code";
+/** DSH 的 PTC 根只暴露这个保留入口。 */
+export const CODE_MODE_TOOL_NAME = "run_code";
+
+export function isCodeModeTools(tools: readonly unknown[] | undefined): boolean {
+  return Array.isArray(tools) && tools.some((tool) => tool?.name === CODE_MODE_TOOL_NAME);
+}
+
+/** 空列表表示确实没有工具；undefined 表示没有可读的工具根。 */
+export function readToolDefinitions(tools: any, scope?: object): any[] | undefined {
+  try {
+    const list = tools?.getAll?.(scope);
+    return Array.isArray(list) ? list : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
- * Read the host tool face across 0.2 (`schemas`) and 0.3 (`getAll`).
- * In 0.3, `getAll()` lists the selected root's entries: a PTC root exposes only
+ * `getAll()` lists the selected root's entries: a PTC root exposes only
  * the program entry, and an unloaded root throws. Neither means the mounted MCP
  * server lost its tools, so callers that drive health or budgets must branch on
  * `observable` instead of treating the list as authoritative.
  */
 export function observeToolFace(ctx: any): ToolFaceObservation {
-  const toolsLayer = ctx?.tools;
-  if (toolsLayer === undefined) return { definitions: [], observable: false, reason: "unavailable" };
-  try {
-    if (typeof toolsLayer.getAll === "function") {
-      const list = toolsLayer.getAll();
-      if (!Array.isArray(list)) return { definitions: [], observable: false, reason: "unavailable" };
-      if (list.some((definition) => definition?.name === RUN_CODE_TOOL_NAME)) {
-        return { definitions: [], observable: false, reason: "code-mode" };
-      }
-      return { definitions: list, observable: true, reason: null };
-    }
-    if (typeof toolsLayer.schemas === "function") {
-      const list = toolsLayer.schemas();
-      if (!Array.isArray(list)) return { definitions: [], observable: false, reason: "unavailable" };
-      return { definitions: list, observable: true, reason: null };
-    }
-  } catch {
-    return { definitions: [], observable: false, reason: "unavailable" };
-  }
-  return { definitions: [], observable: false, reason: "unavailable" };
+  const definitions = readToolDefinitions(ctx?.tools);
+  if (!definitions) return { definitions: [], observable: false, reason: "unavailable" };
+  if (isCodeModeTools(definitions)) return { definitions: [], observable: false, reason: "code-mode" };
+  return { definitions, observable: true, reason: null };
 }
 
 /** Read tool definitions for callers that only need the entries and tolerate an unobservable root. */

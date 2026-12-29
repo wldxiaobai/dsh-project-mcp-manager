@@ -6,6 +6,12 @@
 
 - **项目发现**：在线 agent 会话的 `session.header.cwd` + dsh 进程启动目录 →
   向上找最近的含 `.git` 的祖先目录作为项目根（无 `.git` 时退回目录本身）。
+- **沿用宿主对 `.dsh/` 的读取规则**：这条「cwd → 最近 `.git` 根」的单链规则就是 DSH
+  自己读取 `.dsh/skills` 与 `AGENTS.md` 的规则。DSH 0.4 的工作区可以拥有多个目录
+  （environment），其它目录只会得到 `workspace-write` 写权限和系统提示词里的一行
+  路径，它们的 `.dsh/` 宿主并不读取。本插件有意照此办理：在别处起步的会话不会装载
+  其它目录的 `.dsh/mcp.yml` / `.dsh/mcp.json`；只有会话的工作目录落在某个目录内，
+  才会看到它的 MCP。见 [DSH 0.4 适配记录](../design/adaptation-dsh-0.4.0-rc.1.md)。
 - **装载**：项目层每个 `(项目, serverName)` 在宿主 ctx 上装载一个
   `@deepseek-ai/dsh-mcp-client` 实例（经隔离的 `McpClientHost`），注册进全局工具层
   （同时追踪本插件发起的 `tools.register`，确保 PTC 根或未选根下仍能完整展开
@@ -54,10 +60,11 @@
   会话销毁时释放工具限制。
 - **上下文占用**：`contextCost()` 给会话可见的 MCP 工具定义计价；`resultCost()`
   给仍保留的、能对应到 MCP 工具调用的 `tool/result` 消息计价，数据取自
-  `session.deriveMessages()`，被裁剪或压缩掉的结果自然不再计入。不传会话 id 时，
-  活动会话优先取宿主选中的会话，其次是最近一次顶层用户回合（子代理与 surface
+  `session.deriveMessages()`，被裁剪或压缩掉的结果自然不再计入。管理页传入当前浏览器
+  选中的会话 ID；未指定时优先取最近一次顶层用户回合的会话（子代理与 surface
   替换不会抢占）。Lazy 代理定义作为共享开销只计一次，Lazy 结果按代理参数里的
-  `server` 归属。两者都按 token-meter 口径估算；代码模式（PTC）下返回
+  `server` 归属。结果口径直接复用宿主 `dsh-token-meter` 的计价函数，定义口径
+  与其一致；代码模式（PTC）下返回
   `unsupported: "code-mode"` 而非误导性数字。请求头、工具结果或压缩替换 surface
-  改变数字后，registry 会重发 `projectMcp/updated`。见
+  改变数字后，registry 按会话去重并重发 `projectMcp/updated`。见
   [查询面](service.zh.md#工具调用结果占用)。

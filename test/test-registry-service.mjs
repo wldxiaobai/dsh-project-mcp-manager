@@ -905,10 +905,7 @@ const { pass, report } = createReporter("PROJECT REGISTRY SERVICE");
     const agentVisible = fakeAgent("session-visible", projVisible);
     const agentLast = fakeAgent("session-last", projLast);
     ctxHost.agentsList.push(agentVisible, agentLast);
-    ctxHost.sessions = {
-      current: () => ({ header: { cwd: projLast } }),
-      list: () => ({ current: { header: { cwd: projVisible } } })
-    };
+    ctxHost.sessions = { list: () => [agentVisible.session, agentLast.session] };
     const registryHost = new ProjectMcpRegistry(ctxHost, {
       globalNames: async () => [],
       userLayerPaths: { mcpYml: join(homeHost, ".dsh", "mcp.yml"), mcpJson: join(homeHost, ".dsh", "mcp.json"), profilesDir: join(homeHost, ".dsh", "profiles") }
@@ -916,7 +913,9 @@ const { pass, report } = createReporter("PROJECT REGISTRY SERVICE");
     ctxHost.emit("agent/created", { agent: agentVisible, source: "resume" });
     ctxHost.emit("agent/created", { agent: agentLast, source: "resume" });
     assert.ok(await registryHost.waitForState(projVisible, "shown", (state) => state?.phase === "active", 5000), "visible session mounts its project");
-    assert.equal(registryHost.focusedProjectRoot(), projVisible, "cold start follows the visible session, not the session being restored");
+    assert.equal(registryHost.focusedProjectRoot(), undefined, "restoring multiple sessions does not guess a write target");
+    assert.equal(registryHost.contextCost(agentVisible.id).sessionId, agentVisible.id);
+    assert.equal(registryHost.focusedProjectRoot(), undefined, "a browser's cost selection cannot change the write target");
     const hidden = await registryHost.serverView(projLast, "hidden");
     assert.equal(hidden?.fiberPhase, "active", "both restored workspaces mount at startup");
     const projOpened = join(dirHost, "opened");
@@ -936,7 +935,7 @@ const { pass, report } = createReporter("PROJECT REGISTRY SERVICE");
     ctxHost.emit("session/event", { id: "session-last", header: { cwd: projLast } }, { type: "tool/result" });
     await registryHost.reconcileNow();
     assert.equal(registryHost.focusedProjectRoot(), projClicked, "a background tool result still does not move focus");
-    pass("cold start uses the visible session and later opens keep focus");
+    pass("cold start does not guess the browser selection and later opens keep focus");
   } finally {
     process.chdir(savedCwdHost);
     for (const disposer of ctxHost?.disposers ?? []) {

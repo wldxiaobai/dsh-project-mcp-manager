@@ -15,7 +15,7 @@
 | `snapshot()` | 上一轮对账的内存分区（项目文件与用户层）。进对账队列，不读盘，不发起对账。 |
 | `serverView(projectRoot, rawName)` | 一行的内存 view。排队规则与 `snapshot()` 相同。 |
 | `globalState(rawName)` | 该原名的全局层运行态；项目行返回 `undefined`。 |
-| `contextCost(sessionId?)` | 该会话可见的 MCP 工具定义占多少上下文。同步、只读内存；不传会话时优先取宿主当前选中的会话，其次是最近一次顶层用户回合的会话，都拿不到才退回焦点工作区里最后一个。 |
+| `contextCost(sessionId?)` | 该会话可见的 MCP 工具定义占多少上下文。同步、只读内存。指定 ID 时只查该在线会话；省略时依次取最近一次顶层用户回合的会话、焦点工作区中最后一个在线 Agent、全部在线 Agent 中的最后一个。 |
 | `resultCost(sessionId?)` | 该会话当前仍保留的 MCP 工具调用结果占多少上下文。同步、只读内存；会话选择与 `contextCost()` 相同。 |
 | `reload()` | 一次全量对账（`reconcileNow`）。 |
 | `writeTargets()` | 添加对话框当前能写的受管 yml：当前工作区、用户层、当前 profile。 |
@@ -77,12 +77,16 @@ MCP 工具」。分项按各自那一组单独计价，与总数可能差几个 
 ### 工具调用结果占用
 
 `resultCost()` 读会话当前的模型可见消息（`session.deriveMessages()`），对仍留在
-surface 上的每条 `tool/result` 消息按 `dsh-token-meter` 的逐条消息口径计价：
+surface 上的每条 `tool/result` 消息直接调用官方 `@deepseek-ai/dsh-token-meter` 的
+`estimateMessage` / `estimateContent` 计价——不再手写镜像其口径；非标准消息回退到
+逐块宽容计价。以最常见的块表示：
 
 ```text
 消息 = 各块价格之和 + 4（角色开销）
 文本/推理块 = ceil(字符数 / 4) + 4
 ```
+
+system 消息的空白、空块与段落分隔符由官方计价器统一处理。
 
 只有能对应到 MCP 工具调用的结果才计入。Eager 结果按
 `mcp__<生效名>__<工具>` 归属；Lazy 结果按 `mcp_call` / `mcp_describe`（以及

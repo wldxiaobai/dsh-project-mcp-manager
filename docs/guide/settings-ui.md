@@ -144,6 +144,12 @@ Both entries render the same panel, so both open with the same
   — with only the non-zero parts;
 - the note "Automatically loads the MCP servers of the workspace you are in."
 
+"Workspace" here is the project root the loader derives — the session's cwd up
+to the nearest `.git` ancestor — not the DSH workspace of the sidebar. A DSH
+0.4 workspace can own several directories; this panel still shows one project
+root per session, and the other directories' `.dsh/` is not loaded, exactly as
+the host treats `.dsh/skills` and `AGENTS.md`. See [how it works](how-it-works.md).
+
 With `projectTrust: "allowlist"` and the current workspace not trusted, a
 notice is added above the introduction. The introduction line stays. The
 notice says this workspace's project configuration was not read, and
@@ -156,10 +162,10 @@ offers **Revoke trust**. See [workspace trust](trust.md).
 
 The header also carries short tags such as `MCP 3.4k` and `Results 1.2k`: roughly
 how many tokens of MCP tool definitions the **current session** sends with every
-request, and how many tokens of MCP tool results it still keeps in context. The
-"current session" prefers the host's selected session, then the session of the
-latest top-level user turn — switching sessions within a workspace or running a
-subagent never moves the tags onto a different session. Each tag shows only its
+request, and how many tokens of MCP tool results it still keeps in context. Each
+browser follows its own main conversation. If none is selected, the host prefers
+the session of the latest top-level user turn. Selecting a session for these
+estimates does not change the workspace used for edits. Each tag shows only its
 number; clicking it opens the detail:
 
 - the definition estimate is `ceil(characters / 4) + 4`, the same heuristic the

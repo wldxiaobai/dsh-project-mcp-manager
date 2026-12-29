@@ -7,6 +7,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The MCP page's `MCP` / `Results` context-cost tags now follow the session
+  selected in that browser's main view. The UI reads it through the DSH 0.4
+  global `useSessions` view (`retainedBy.mainView`) and passes it as
+  `?sessionId=` on the state route; switching sessions only re-reads state and
+  keeps the event stream and form drafts. The registry drops the cold-start
+  focus alignment that read `sessions.list().current` (DSH 0.4 has no
+  host-side "selected" session — the selection belongs to each browser), keys
+  the definition/result occupancy signatures per session so several browsers
+  can watch different sessions, and `contextCost(sessionId)` /
+  `resultCost(sessionId)` with an explicit id that is not online return zero
+  values instead of falling back to another session. The active workspace,
+  trust state and write targets stay host-determined. Guides updated
+  (`how-it-works`, `service`, `settings-ui`).
+
+### Changed
+
+- Mounting goes through the official `McpClientHost` API instead of
+  plugin-side mirrors. `toOfficialConfig()` returns the official `ConfigInput`
+  with only the fields this plugin supports; `McpClientHost.validate()` fills
+  the runtime defaults (`closeTimeoutMs`, `expandTemplates`, `toolLoading`,
+  `catalogDescriptionMaxLength`) before `mount()`. A row the official
+  validator rejects is skipped as `config-invalid` with a generic
+  `MCP 客户端配置校验失败：<effectiveName>` diagnostic — transport fields are
+  already expanded at that point, so the validator's own text is not echoed.
+  `ProjectServerState.instance` / `status` are typed as the official
+  `McpServerInstance` / `McpConnectionStatusHandle`.
+- Tool observation reads `tools.getAll()` only; the DSH 0.2 `tools.schemas()`
+  fallback is removed (`readToolDefinitions()` and `observeToolFace()` in
+  `src/status.ts`, which also owns `CODE_MODE_TOOL_NAME` / `isCodeModeTools()`).
+- `resultCost()` calls `@deepseek-ai/dsh-token-meter/estimate`
+  (`estimateMessage`, `estimateContent`, `ROLE_OVERHEAD`) directly instead of
+  hand-mirroring its heuristic; `@deepseek-ai/dsh-token-meter@0.4.0-rc.1` is a
+  new exact runtime dependency (added to `minimumReleaseAgeExclude`). Non-standard
+  messages still degrade to the tolerant per-block price; tool-definition
+  pricing is unchanged.
+- Tests follow: the lazy naming parity test passes the official `Config` so
+  `closeTimeoutMs` is filled; registry/UI tests assert the per-session
+  signatures and the `?sessionId=` wiring. Details in the
+  [DSH 0.4 adaptation record](docs/design/adaptation-dsh-0.4.0-rc.1.md)
+  (post-adaptation refactor section).
+
+## [0.15.0] - 2026-12-27
+
+Versioned together with `dsh-project-mcp-ui` 0.15.0. Adapts the plugin to the
+DSH **0.4** line. The `projectMcp` service surface, configuration format,
+project trust checks, session isolation and the MCP Manager page are unchanged;
+existing MCP configuration files need no conversion.
+
+### Changed
+
+- Adapted the plugin to the DSH **0.4** line (`engines.dsh: "^0.4.0-rc.1"`,
+  locked against `0.4.0-rc.1` / Cordis `~4.3.0` / Schemastery `~3.21.0`).
+  `@deepseek-ai/dsh-mcp-client` and `@deepseek-ai/dsh-native-command` move to
+  `^0.4.0-rc.1`, the exact `@deepseek-ai/dsh-subprocess` peer to `0.4.0-rc.1`,
+  and `@modelcontextprotocol/client` stays at `2.2.0`. Between `0.3.0-rc.5`
+  and `0.4.0-rc.1` the official client's public API, the host event surface,
+  `tools.restrict()`, the token-meter heuristic and the Client slots this
+  plugin uses are unchanged, and the Cordis 4.3 listener-option and
+  associated-service-key breaks do not touch this plugin. The 0.3 line stays
+  served by the `support/0.3` branch (v0.14.x).
+- Documented that project discovery deliberately follows the host's own `.dsh/`
+  lookup: one chain from the session's cwd to the nearest `.git` root. A DSH
+  0.4 workspace may own several directories; the other directories receive
+  `workspace-write` grants and a model-context line from the host, but their
+  `.dsh/` — including `.dsh/mcp.yml` / `.dsh/mcp.json` — is not read, exactly
+  as the host treats `.dsh/skills` and `AGENTS.md`. No loader behavior changed.
+- CI compatibility check now guards the 0.4 line
+  (`.github/scripts/check-dsh-compat.mjs 0.4`); the DSH contract test is
+  `test/test-dsh-0.4-contract.mjs`.
+- Corrected the documented behavior of `tools.restrict({ deny })`: the host
+  validates unknown names only in `allow`; `deny` accepts any name and silently
+  ignores names that are not registered, so expanding server names to
+  registered tool names remains necessary and the fail-closed fallback is
+  driven by real throws (unscoped context, empty filter, `run_code`).
+  Documentation and comments only.
+
 ## [0.14.1] - 2026-12-23
 
 Versioned together with `dsh-project-mcp-ui` 0.14.1. Code quality, CI supply-chain
@@ -1367,7 +1445,9 @@ carry an explicit `type`.
 Security note: `stdio` lines in `.dsh/mcp.yml` spawn their `command` inside the dsh host
 process, so project files are executable-code carriers — add them only in trusted projects.
 
-[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.1...HEAD
+[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.1...v0.15.0
+[0.14.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.0...v0.14.1
 [0.14.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.12.0...v0.13.0
