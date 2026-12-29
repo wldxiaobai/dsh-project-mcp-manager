@@ -15,7 +15,7 @@
 | `snapshot()` | 上一轮对账的内存分区（项目文件与用户层）。进对账队列，不读盘，不发起对账。 |
 | `serverView(projectRoot, rawName)` | 一行的内存 view。排队规则与 `snapshot()` 相同。 |
 | `globalState(rawName)` | 该原名的全局层运行态；项目行返回 `undefined`。 |
-| `contextCost(sessionId?)` | 该会话可见的 MCP 工具定义占多少上下文。同步、只读内存；不传会话时优先取宿主当前选中的会话，其次是最近一次顶层用户回合的会话，都拿不到才退回焦点工作区里最后一个。 |
+| `contextCost(sessionId?)` | 该会话可见的 MCP 工具定义占多少上下文。同步、只读内存。指定 ID 时只查该在线会话；省略时依次取最近一次顶层用户回合的会话、焦点工作区中最后一个在线 Agent、全部在线 Agent 中的最后一个。 |
 | `resultCost(sessionId?)` | 该会话当前仍保留的 MCP 工具调用结果占多少上下文。同步、只读内存；会话选择与 `contextCost()` 相同。 |
 | `reload()` | 一次全量对账（`reconcileNow`）。 |
 | `writeTargets()` | 添加对话框当前能写的受管 yml：当前工作区、用户层、当前 profile。 |

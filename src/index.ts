@@ -72,8 +72,8 @@ export function apply(ctx: Context, config: PluginConfig = {}) {
   // 本插件为自有子实例构造独立的隔离宿主：既不与 Desktop/Web 的官方
   // McpServerManager 争抢根级 `mcpClientHost` 服务，又能把 `tools.register`
   // 纳入本插件的工具目录追踪（PTC / 未选根下仍能完整展开跨工作区 deny）。
-  const registry = new ProjectMcpRegistry(ctx as any, {
-    createMcpHost: (hostCtx) => new McpClientHost(hostCtx as any),
+  const registry = new ProjectMcpRegistry(ctx, {
+    createMcpHost: (hostCtx) => new McpClientHost(hostCtx),
     projectTrust: resolveProjectTrustMode(config.projectTrust),
     globalNames: async () => hostServerNames(ctx),
     /** 当前 profile 名：`DSH_MCP_PROFILE` 优先；否则从 loader 根 include 的

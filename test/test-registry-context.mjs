@@ -44,7 +44,7 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
   process.chdir(dirMode);
   const ctxMode = fakeCtx();
   ctxMode.tools.register = () => () => {};
-  ctxMode.tools.schemas = () => [];
+  ctxMode.tools.getAll = () => [];
   ctxMode.agentsList.push(fakeAgent("session-mode", projMode));
   const registryMode = new ProjectMcpRegistry(ctxMode, {
     globalNames: async () => [],
@@ -178,7 +178,7 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     });
     const costAgent = fakeAgent("session-cost", projCost);
     // 会话作用域视图：本插件已经按 deny 过滤后的那一份；宿主工具不在统计里。
-    costAgent.ctx.tools.schemas = () => [
+    costAgent.ctx.tools.getAll = () => [
       { name: "mcp__alpha__read_file", description: "Read a file", parameters: { type: "object", properties: { path: { type: "string" } } } },
       { name: "mcp__alpha__write_file", description: "Write a file", parameters: { type: "object", properties: {} } },
       { name: "bash", description: "Host shell", parameters: { type: "object", properties: {} } }
@@ -200,13 +200,13 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     assert.deepEqual([missing.sessionId, missing.tools, missing.level], ["no-such-session", 0, "ok"]);
 
     // deny 之后同一个会话的占用必须下降：统计口径跟随会话可见性。
-    costAgent.ctx.tools.schemas = () => [
+    costAgent.ctx.tools.getAll = () => [
       { name: "mcp__alpha__read_file", description: "Read a file", parameters: { type: "object", properties: {} } }
     ];
     assert.equal(registryCost.contextCost().tools, 1, "the scoped view is read on every query");
 
     // 超过阈值时 level 升级，页面据此换配色与图标。
-    costAgent.ctx.tools.schemas = () => [
+    costAgent.ctx.tools.getAll = () => [
       { name: "mcp__alpha__big", description: "x".repeat(40000), parameters: { type: "object", properties: {} } }
     ];
     assert.equal(registryCost.contextCost().level, "alert", "40k characters is well past 10k estimated tokens");
@@ -295,8 +295,8 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     const agentB = fakeAgent("sel-b", projSel);
     agentA.session.id = "sel-a";
     agentB.session.id = "sel-b";
-    agentA.ctx.tools.schemas = () => [{ name: "mcp__alpha__read", description: "Read", parameters: { type: "object", properties: {} } }];
-    agentB.ctx.tools.schemas = () => [
+    agentA.ctx.tools.getAll = () => [{ name: "mcp__alpha__read", description: "Read", parameters: { type: "object", properties: {} } }];
+    agentB.ctx.tools.getAll = () => [
       { name: "mcp__alpha__read", description: "Read", parameters: { type: "object", properties: {} } },
       { name: "mcp__alpha__write", description: "Write", parameters: { type: "object", properties: {} } }
     ];
@@ -304,25 +304,32 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     ctxSel.agentsList.push(agentA, agentB);
     await registrySel.reconcileNow();
 
-    // 没有宿主当前项、也没有用户回合时，才退回焦点工作区里最后一个。
+    // 宿主的数组没有浏览器选中态。尚无用户回合时，退回焦点工作区里最后一个。
+    ctxSel.sessions = { list: () => [agentA.session, agentB.session] };
     assert.equal(registrySel.contextCost().sessionId, "sel-b", "fallback is the last focused agent");
 
-    // 宿主当前选中 A：即便 B 后枚举，也要读 A。
-    ctxSel.sessions = { list: () => ({ current: { id: "sel-a" } }) };
-    assert.equal(registrySel.contextCost().sessionId, "sel-a", "host current wins over enumeration order");
-    assert.equal(registrySel.contextCost().tools, 1);
-    assert.equal(registrySel.resultCost().sessionId, "sel-a", "result cost follows the same selection");
-    // current 也可能是字符串 id。
-    ctxSel.sessions = { list: () => ({ current: "sel-b" }) };
-    assert.equal(registrySel.contextCost().sessionId, "sel-b", "string current id is honoured");
-    assert.equal(registrySel.contextCost().tools, 2);
+    assert.equal(registrySel.contextCost("sel-a").tools, 1, "the browser can select A even when B was enumerated last");
+    assert.equal(registrySel.resultCost("sel-a").sessionId, "sel-a", "result cost follows the same selection");
+    assert.equal(registrySel.contextCost("sel-b").tools, 2);
 
-    // 宿主没有当前项（数组形态）时，跟随最近一次顶层用户回合。
-    ctxSel.sessions = { list: () => [] };
+    // 无参查询跟随最近一次顶层用户回合。
     ctxSel.emit("session/event", { id: "sel-a", header: agentA.session.header }, { type: "user/message" });
     assert.equal(registrySel.contextCost().sessionId, "sel-a", "the latest top-level user turn selects the session");
     ctxSel.emit("session/event", { id: "sel-b", header: agentB.session.header }, { type: "user/message" });
     assert.equal(registrySel.contextCost().sessionId, "sel-b", "switching sessions in the same workspace re-selects");
+
+    const changes = [];
+    const unsubscribe = registrySel.subscribeUpdated(() => changes.push("updated"));
+    ctxSel.emit("session/event", agentA.session, { type: "request/context" });
+    ctxSel.emit("session/event", agentB.session, { type: "request/context" });
+    ctxSel.emit("session/event", agentA.session, { type: "request/context" });
+    assert.equal(changes.length, 2, "updates for different browser selections are deduplicated per session");
+    agentA.session.requestContext = () => ({ contextWindow: 120000 });
+    ctxSel.emit("session/event", agentA.session, { type: "request/context" });
+    assert.equal(changes.length, 3, "a background session's cost can change while another session is active");
+    assert.equal(registrySel.contextCost("sel-a").contextWindow, 120000);
+    assert.equal(registrySel.contextCost().sessionId, "sel-b", "an explicit read does not change the fallback");
+    unsubscribe();
 
     // 子代理的 user/message 不能把选择从真实会话上抢走。
     ctxSel.emit("session/event", { id: "sel-child", header: { cwd: projSel, origin: "subagent" } }, { type: "user/message" });
@@ -342,13 +349,13 @@ const { pass, report } = createReporter("PROJECT REGISTRY CONTEXT");
     agentPtc.session.id = "sel-ptc";
     agentPtc.session.requestHeader = () => ({ tools: [{ name: "run_code" }, { name: "mcp__alpha__read" }] });
     agentPtc.session.requestContext = () => ({ contextWindow: 200000 });
-    agentPtc.ctx.tools.schemas = () => [{ name: "mcp__alpha__read", description: "x".repeat(40000), parameters: { type: "object", properties: {} } }];
+    agentPtc.ctx.tools.getAll = () => [{ name: "mcp__alpha__read", description: "x".repeat(40000), parameters: { type: "object", properties: {} } }];
     agentPtc.session.deriveMessages = () => [
       { role: "assistant", content: [{ type: "tool-call", id: "c1", name: "mcp__alpha__read", arguments: "{}" }] },
       { role: "tool", toolCallId: "c1", content: [{ type: "text", text: "x".repeat(40000) }] }
     ];
     ctxSel.agentsList.push(agentPtc);
-    ctxSel.sessions = { list: () => ({ current: { id: "sel-ptc" } }) };
+    ctxSel.emit("session/event", agentPtc.session, { type: "user/message" });
     const ptcCost = registrySel.contextCost();
     assert.equal(ptcCost.unsupported, "code-mode", "PTC definitions are not priced from raw schemas");
     assert.equal(ptcCost.sessionId, "sel-ptc");

@@ -3,8 +3,18 @@ import { Button, IconChevronLeftOutlineMedium, IconDatabaseOutlineRegular } from
 import { McpPanel } from "./McpPanel.tsx";
 import type { McpUiLocaleKey } from "./locales.ts";
 
+/** DSH 0.4 全局 Slot 的 useSessions 视图。recentViews 只保留历史，不表示当前选中。 */
+interface SessionList {
+  readonly byId: Readonly<Record<string, { id: string; retainedBy: { mainView?: number } }>>;
+}
+
+function selectMainSession({ byId }: SessionList): string | undefined {
+  return Object.values(byId).find((row) => (row.retainedBy.mainView ?? 0) > 0)?.id;
+}
+
 export interface McpEntryProps {
   readonly t: (key: McpUiLocaleKey, params?: Record<string, unknown>) => string;
+  readonly useSessions: <T>(selector: (sessions: SessionList) => T) => T;
 }
 
 /** The sidebar page also receives the navigation command; the settings section does not. */
@@ -19,7 +29,8 @@ export function McpPanelIcon({ size }: Readonly<{ size?: number }>) {
 }
 
 /** The sidebar page: page chrome around the shared panel, with no logic of its own. */
-export function McpSidebarPage({ t, onBack }: McpSidebarPageProps) {
+export function McpSidebarPage({ t, onBack, useSessions }: McpSidebarPageProps) {
+  const sessionId = useSessions(selectMainSession);
   return (
     <div className="dsh-mcp-page">
       <div className="dsh-mcp-page-inner">
@@ -31,13 +42,14 @@ export function McpSidebarPage({ t, onBack }: McpSidebarPageProps) {
             </Button>
           )}
         </div>
-        <McpPanel t={t} />
+        <McpPanel t={t} sessionId={sessionId} />
       </div>
     </div>
   );
 }
 
 /** The settings sidebar entry: the settings shell already owns the title, close, and padding. */
-export function McpSettingsSection({ t }: McpEntryProps) {
-  return <McpPanel t={t} />;
+export function McpSettingsSection({ t, useSessions }: McpEntryProps) {
+  const sessionId = useSessions(selectMainSession);
+  return <McpPanel t={t} sessionId={sessionId} />;
 }

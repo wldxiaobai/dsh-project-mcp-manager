@@ -1,5 +1,6 @@
 import { access, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { McpClientHost } from "@deepseek-ai/dsh-mcp-client";
 import { parseDiagDocument } from "../../lib/registry.js";
 import { projectDiagFile } from "../../lib/dsh-paths.js";
 import { byCodeUnit } from "../../lib/model.js";
@@ -137,10 +138,7 @@ export function fakeCtx() {
     },
     logger: { warn() {}, error() {}, info() {} },
     tools: {
-      schemas: () => schemas,
-      // Test fixtures may replace `schemas` after construction; keep the 0.3
-      // face delegating to that same observation seam.
-      getAll: () => (typeof ctx.tools.schemas === "function" ? ctx.tools.schemas() : schemas)
+      getAll: () => schemas
     },
     holdFibers: false,
     held: [],
@@ -165,8 +163,9 @@ export function fakeCtx() {
       else queueMicrotask(release);
       return fiber;
     },
-    /** 0.3 McpClientHost face for registry tests; keeps the same mount/dispose expectations. */
+    /** 复用真实配置校验，只模拟挂载生命周期。 */
     mcpHost: {
+      validate: McpClientHost.prototype.validate,
       mount(config) {
         let release;
         const ready = new Promise((resolve) => {
@@ -193,6 +192,7 @@ export function fakeCtx() {
     get agents() {
       return {
         list: () => agents,
+        get: (id) => agents.find((agent) => agent.id === id),
         isOwnedBy: () => false
       };
     }

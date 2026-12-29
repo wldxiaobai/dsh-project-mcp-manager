@@ -45,6 +45,7 @@
   "dependencies": {
     "@deepseek-ai/dsh-mcp-client": "^0.4.0-rc.1",
     "@deepseek-ai/dsh-subprocess": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-token-meter": "0.4.0-rc.1",
     "@deepseek-ai/schemastery": "~3.21.0",
     "@modelcontextprotocol/client": "2.2.0",
     "chokidar": "^5.0.0",

@@ -18,25 +18,12 @@
  * 明确显示「无法估算」，而不是给出误导性的零或按原生口径硬算。
  */
 
+import { estimateContent, estimateMessage, ROLE_OVERHEAD } from "@deepseek-ai/dsh-token-meter/estimate";
 import { schemaToolId as toolNameOf } from "./status.js";
 import { LAZY_PROXY_GROUP_NAME, isLazyToolName } from "./lazy/tool-names.js";
 
+export { CODE_MODE_TOOL_NAME, isCodeModeTools } from "./status.js";
 export const MCP_TOOL_PREFIX = "mcp__";
-/**
- * 代码模式（PTC）执行器对外暴露的唯一工具名。宿主把它列为保留名（注册/限制
- * 都会拒绝），所以某次请求的 `tools` 里出现它就等价于该会话走 PTC。这里镜像
- * 宿主常量、不新增依赖；判定只读请求头，不触碰执行器私有接口。
- */
-export const CODE_MODE_TOOL_NAME = "run_code";
-
-/**
- * 某次请求的工具列表是否来自代码模式（PTC）执行器。`run_code` 是保留名，
- * 原生执行器不会注册它，因此出现即判定为代码模式。只读、不抛错。
- */
-export function isCodeModeTools(tools: readonly unknown[] | undefined): boolean {
-  if (!Array.isArray(tools)) return false;
-  return tools.some((tool) => (tool as { name?: unknown } | null)?.name === CODE_MODE_TOOL_NAME);
-}
 /** 提醒阈值：达到后抬头标签变为提醒色。 */
 export const CONTEXT_COST_WARN_TOKENS = 5_000;
 /** 警告阈值：达到后标签变为警告色并加警告图标。 */
@@ -77,7 +64,7 @@ export interface McpContextCost {
   unsupported?: "code-mode";
 }
 
-/** DSH token-meter 的工具 schema 估算口径。空列表为 0。 */
+/** 保留按字符数计价的公开接口。复用展示所需的长度，避免 estimateToolsTokens 再序列化整张目录。 */
 export function estimateSchemaTokens(chars: number): number {
   if (chars <= 0) return 0;
   return Math.ceil(chars / CHARS_PER_TOKEN) + BLOCK_OVERHEAD;
@@ -259,62 +246,40 @@ function blockTypeOf(block: unknown): string {
   return typeof type === "string" ? type : "";
 }
 
-function textOf(block: unknown): string {
-  const text = (block as { text?: unknown } | null)?.text;
-  return typeof text === "string" ? text : "";
-}
-
 function stringFieldOf(block: unknown, field: string): string {
   const value = (block as Record<string, unknown> | null)?.[field];
   return typeof value === "string" ? value : "";
 }
 
-/** 图像以外未知块的保守 JSON 结构价；与 token-meter 的 `estimateStructuralBlock` 一致。 */
-function estimateStructuralTokens(block: unknown): number {
-  if (blockTypeOf(block) === "image") {
-    const { offloaded: _offloaded, ...reference } = block as Record<string, unknown>;
-    return BLOCK_OVERHEAD + Math.ceil(serializedLength(reference) / CHARS_PER_TOKEN);
-  }
-  return BLOCK_OVERHEAD + Math.ceil(serializedLength(block) / CHARS_PER_TOKEN);
-}
-
-/**
- * 一组模型可见 content 的估算 token。口径镜像
- * `@deepseek-ai/dsh-token-meter/estimate` 的 `estimateContent`：文本/推理按
- * `ceil(字符数 / 4) + 4`，tool-call 按名字与原始参数串，未知块按 JSON 结构。
- */
+/** 宿主消息直接交给官方计价器；公开估算函数也允许不完整的第三方输入。 */
 export function estimateContentTokens(blocks: readonly unknown[]): number {
-  let tokens = 0;
-  for (const block of blocks) {
-    const type = blockTypeOf(block);
-    if (type === "text" || type === "reasoning") {
-      tokens += Math.ceil(textOf(block).length / CHARS_PER_TOKEN) + BLOCK_OVERHEAD;
-    } else if (type === "tool-call") {
-      tokens += Math.ceil(stringFieldOf(block, "name").length / CHARS_PER_TOKEN)
-        + Math.ceil(stringFieldOf(block, "arguments").length / CHARS_PER_TOKEN)
-        + BLOCK_OVERHEAD;
-    } else {
-      tokens += estimateStructuralTokens(block);
-    }
+  try {
+    const tokens = estimateContent(blocks as Parameters<typeof estimateContent>[0]);
+    if (Number.isFinite(tokens)) return tokens;
+  } catch {
+    // 无效块单独降级，不丢弃其余有效块。
   }
-  return tokens;
+  return blocks.reduce<number>((sum, block) => {
+    try {
+      const tokens = estimateContent([block] as Parameters<typeof estimateContent>[0]);
+      if (Number.isFinite(tokens)) return sum + tokens;
+    } catch {
+      // 无法序列化时只计块开销。
+    }
+    return sum + BLOCK_OVERHEAD;
+  }, 0);
 }
 
-/**
- * 一条模型可见消息的估算 token。镜像 token-meter 的 `estimateMessage`：
- * system 只按文本字符计价，其它角色是 content 价加 4 的角色开销。
- */
+/** system 的空白、空块与段落分隔符由官方计价器统一处理。 */
 export function estimateMessageTokens(message: ContextMessageLike): number {
-  const content = Array.isArray(message?.content) ? message.content : [];
-  if (message?.role === "system") {
-    if (content.length === 0) return 0;
-    let characters = 0;
-    for (const block of content) {
-      characters += blockTypeOf(block) === "text" ? textOf(block).length : serializedLength(block);
-    }
-    return Math.ceil(characters / CHARS_PER_TOKEN) + BLOCK_OVERHEAD;
+  if (!Array.isArray(message?.content)) return message?.role === "system" ? 0 : ROLE_OVERHEAD;
+  try {
+    const tokens = estimateMessage(message as Parameters<typeof estimateMessage>[0]);
+    if (Number.isFinite(tokens)) return tokens;
+  } catch {
+    // 非标准消息沿用宽容的块计价。
   }
-  return estimateContentTokens(content) + BLOCK_OVERHEAD;
+  return message.role === "system" ? 0 : estimateContentTokens(message.content) + ROLE_OVERHEAD;
 }
 
 /** `mcp_call` / `mcp_describe` / 带 `server` 的 `mcp_search` 的目标服务器。 */

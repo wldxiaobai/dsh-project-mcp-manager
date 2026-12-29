@@ -16,7 +16,7 @@ the SSE channel provided by the bundled companion UI.
 | `snapshot()` | In-memory partitions from the previous reconcile (project files and the user layer). Joins the reconcile queue, does not read disk, and does not start a reconcile. |
 | `serverView(projectRoot, rawName)` | One row's in-memory view. Same queue rules as `snapshot()`. |
 | `globalState(rawName)` | Live global-layer state for that raw name, or `undefined` for a project row. |
-| `contextCost(sessionId?)` | How much context that session's visible MCP tool definitions take. Synchronous, memory-only. Without `sessionId` it prefers the host's currently selected session, then the session of the latest top-level user turn, and only falls back to the last session in the focused workspace when neither is available. |
+| `contextCost(sessionId?)` | How much context that session's visible MCP tool definitions take. Synchronous, memory-only. An explicit ID selects only that live session. Without one, the host tries the latest top-level user turn, then the last live agent in the focused workspace, then the last live agent overall. |
 | `resultCost(sessionId?)` | How much context that session's retained MCP tool results take. Synchronous, memory-only; same session selection as `contextCost()`. |
 | `reload()` | One full reconcile (`reconcileNow`). |
 | `writeTargets()` | Managed yml locations the add dialog can write: the current workspace, the user layer, and the active profile. |

@@ -556,18 +556,12 @@ function instructionBytesField(input: McpServerInput): { maxInstructionBytes?: n
   return input.maxInstructionBytes === undefined ? {} : { maxInstructionBytes: input.maxInstructionBytes };
 }
 
-/** 面板输入 → 官方 @deepseek-ai/dsh-mcp-client 配置。 */
-export function toOfficialConfig(input: McpServerInput): import("@deepseek-ai/dsh-mcp-client").Config & Record<string, unknown> {
+/** 只投影插件支持的字段；运行时默认值由 McpClientHost.validate 补齐。 */
+export function toOfficialConfig(input: McpServerInput): import("@deepseek-ai/dsh-mcp-client").ConfigInput {
   const common = {
     serverName: input.serverName,
     toolCallTimeoutMs: input.toolCallTimeoutMs,
     failOnStartupError: input.failOnStartupError,
-    // 0.3 resolved Config requires these defaults; the manager does not expose
-    // the new knobs yet, so mirror the official defaults here.
-    closeTimeoutMs: 5_000,
-    expandTemplates: false,
-    toolLoading: "eager" as const,
-    catalogDescriptionMaxLength: 160,
     ...instructionBytesField(input),
     reconnect: normalizeReconnect(input)
   };
@@ -591,7 +585,7 @@ export function toOfficialConfig(input: McpServerInput): import("@deepseek-ai/ds
 
 /** 输入 → cordis.patch.yml / 项目 mcp.yml 行。 */
 export function toPatchRow(input: McpServerInput, enabled = true): PatchRow {
-  const config = toOfficialConfig(input);
+  const config: Record<string, unknown> = { ...toOfficialConfig(input) };
   if (input.mode !== undefined) config.mode = input.mode;
   if (input.tools !== undefined) config.tools = input.tools;
   return {

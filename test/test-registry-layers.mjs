@@ -37,6 +37,9 @@ try {
   assert.notEqual(mounted.serverName, "gitlab");
   assert.match(mounted.serverName, /^p[0-9a-f]{6}_gitlab$/);
   assert.equal(mounted.command, "node");
+  assert.equal(mounted.maxInstructionBytes, 32768, "mount receives the client's resolved defaults");
+  assert.equal(mounted.toolLoading, "eager");
+  assert.equal(mounted.closeTimeoutMs, 5000);
   assert.equal(mounted.cwd, join(projectA, "sub"), "relative cwd resolved against project root");
   pass("registry mounts project rows with namespaced effective names");
 

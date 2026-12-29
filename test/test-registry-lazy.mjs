@@ -52,7 +52,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   await writeConfig("first");
   const ctx = fakeCtx();
   const registered = new Map();
-  ctx.tools.schemas = () => [...registered.values()];
+  ctx.tools.getAll = () => [...registered.values()];
   ctx.tools.register = (definition) => {
     assert.ok(!registered.has(definition.name));
     registered.set(definition.name, definition);
@@ -86,13 +86,13 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(proxyCost.servers.length, 1);
     assert.equal(proxyCost.servers[0].kind, "lazy-proxy");
     assert.equal(registry.contextCost(outsider.id).tools, 0, "global fallback excludes another project's denied proxies");
-    outsider.ctx.tools.schemas = () => { throw new Error("scope unavailable"); };
+    outsider.ctx.tools.getAll = () => { throw new Error("scope unavailable"); };
     assert.equal(registry.contextCost(outsider.id).tools, 0, "a failing scoped view must not leak proxy cost across projects");
-    agent.ctx.tools.schemas = () => [];
+    agent.ctx.tools.getAll = () => [];
     assert.equal(registry.contextCost(agent.id).tools, 0, "a valid empty scoped view wins over the global catalog");
-    agent.ctx.tools.schemas = () => [...registered.values()].filter(({ name }) => name !== "mcp_call");
+    agent.ctx.tools.getAll = () => [...registered.values()].filter(({ name }) => name !== "mcp_call");
     assert.equal(registry.contextCost(agent.id).tools, 2, "count only proxies still visible under host restrictions");
-    delete agent.ctx.tools.schemas;
+    delete agent.ctx.tools.getAll;
     assert.equal(await pathExists(trace), false, "context-cost reads never connect or discover a Lazy server");
 
     const [search] = await Promise.all([
@@ -195,7 +195,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       writeManagedRows(path, rows.map(lazyRow), { createIfMissing: true })));
     process.chdir(root);
     const registered = new Map();
-    ctx.tools.schemas = () => [...registered.values()];
+    ctx.tools.getAll = () => [...registered.values()];
     ctx.tools.register = (definition) => {
       assert.ok(!registered.has(definition.name));
       registered.set(definition.name, definition);

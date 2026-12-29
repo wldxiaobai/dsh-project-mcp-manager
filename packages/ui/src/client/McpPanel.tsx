@@ -28,6 +28,7 @@ import { contextCostView, formatTokenCount, orderWorkspaceGroups, resultCostView
 
 export interface McpPanelProps {
   readonly t: (key: McpUiLocaleKey, params?: Record<string, unknown>) => string;
+  readonly sessionId?: string;
 }
 
 type Pending =
@@ -178,7 +179,7 @@ function displayGroups(groups: ReadonlyArray<readonly [string, LogicalServer<Mcp
   return groups.map(([label, servers]) => ({ label, servers }));
 }
 
-export function McpPanel({ t }: McpPanelProps) {
+export function McpPanel({ t, sessionId }: McpPanelProps) {
   const [state, setState] = useState<McpUiState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -213,7 +214,8 @@ export function McpPanel({ t }: McpPanelProps) {
   const load = () => {
     const seq = loadSeq.current + 1;
     loadSeq.current = seq;
-    fetch(MCP_UI_STATE_PATH, { credentials: "same-origin", headers: { accept: "application/json" } })
+    const path = sessionId ? `${MCP_UI_STATE_PATH}?sessionId=${encodeURIComponent(sessionId)}` : MCP_UI_STATE_PATH;
+    fetch(path, { credentials: "same-origin", headers: { accept: "application/json" } })
       .then(async (response) => {
         const text = await readBody(response);
         if (!response.ok) throw new Error(`HTTP ${String(response.status)} ${text.slice(0, 400) || "响应为空"}（${MCP_UI_STATE_PATH}）`);
@@ -239,17 +241,22 @@ export function McpPanel({ t }: McpPanelProps) {
   };
   loadRef.current = load;
 
+  // 浏览器切换主会话时只刷新数据，保留同一条事件流和表单草稿。
   useEffect(() => {
-    load();
+    loadRef.current();
+    return () => { loadSeq.current += 1; };
+  }, [sessionId]);
+
+  useEffect(() => {
     let source: EventSource | null = null;
     let poll: ReturnType<typeof setInterval> | undefined;
     const startPoll = () => {
       if (poll !== undefined) return;
-      poll = setInterval(load, 8000);
+      poll = setInterval(() => loadRef.current(), 8000);
     };
     try {
       source = new EventSource(MCP_UI_EVENTS_PATH);
-      source.addEventListener("updated", () => load());
+      source.addEventListener("updated", () => loadRef.current());
       source.onerror = () => {
         source?.close();
         source = null;
@@ -279,7 +286,7 @@ export function McpPanel({ t }: McpPanelProps) {
         setError(name === "" ? message : `${name}：${message}`);
       }
       else setError(null);
-      load();
+      loadRef.current();
       return result;
     } finally {
       setBusy(false);
@@ -389,7 +396,7 @@ export function McpPanel({ t }: McpPanelProps) {
       }
       setAddOpen(false);
       setError(null);
-      load();
+      loadRef.current();
     } finally {
       setBusy(false);
     }
@@ -411,8 +418,8 @@ export function McpPanel({ t }: McpPanelProps) {
   const servers = state?.servers ?? [];
   const activeProject = state?.activeProject ?? null;
   const activeProjectKey = state?.activeProjectKey ?? null;
-  const contextCost = state?.contextCost;
-  const resultCost = state?.resultCost;
+  const contextCost = sessionId && state?.contextCost?.sessionId !== sessionId ? undefined : state?.contextCost;
+  const resultCost = sessionId && state?.resultCost?.sessionId !== sessionId ? undefined : state?.resultCost;
   const { projectRows, userRows, profileBuckets } = partitionRows(servers);
   const projectGroups: DisplayGroup[] = orderWorkspaceGroups(groupProjectRows(projectRows), activeProjectKey).map(([key, group]) => {
     const marker = workspaceGroupMarker(key, activeProjectKey);
@@ -448,7 +455,7 @@ export function McpPanel({ t }: McpPanelProps) {
         return;
       }
       setRevokeOpen(false);
-      load();
+      loadRef.current();
     } finally {
       setBusy(false);
     }

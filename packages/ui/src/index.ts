@@ -208,7 +208,7 @@ function applyConnected(ctx: Context) {
     throw new Error("project mcp ui：connection 服务不可用，无法注册 /api/project-mcp 路由");
   }
 
-  const state = async (): Promise<McpUiState> => {
+  const state = async (sessionId?: string): Promise<McpUiState> => {
     const snapshot = await mcp.snapshot();
     const writeTargets = mcp.writeTargets();
     // 抬头与「添加 MCP」默认写入位置同源：有焦点时是当前工作区，只有一个已知
@@ -233,8 +233,9 @@ function applyConnected(ctx: Context) {
       // 身份键由宿主按 projectKeyOf() 算，浏览器拿到的是可直接比较的值。
       activeProjectKey: activeProject === null ? null : projectKeyOf(activeProject),
       homeDir: homedir(),
-      contextCost: mcp.contextCost(),
-      resultCost: mcp.resultCost(),
+      // 浏览器选中态仅决定这两个只读估算；工作区、信任和写入目标始终由宿主决定。
+      contextCost: mcp.contextCost(sessionId),
+      resultCost: mcp.resultCost(sessionId),
       trust
     };
   };
@@ -252,7 +253,10 @@ function applyConnected(ctx: Context) {
     {
       path: MCP_UI_STATE_PATH,
       methods: ["GET"],
-      fetch: async () => Response.json(await state())
+      fetch: async (request) => {
+        const sessionId = new URL(request.url).searchParams.get("sessionId") || undefined;
+        return Response.json(await state(sessionId));
+      }
     },
     {
       path: MCP_UI_OPEN_PATH,
