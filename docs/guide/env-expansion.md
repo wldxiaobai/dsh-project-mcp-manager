@@ -16,7 +16,12 @@ position — including the host part, e.g. `https://${HOST}/mcp` — because
 validity is judged only after expansion: expanded inputs are re-validated
 against the mount schema before spawn, and a malformed result (e.g. a non-URL
 `${GATEWAY}/mcp`) skips the row with an `env-invalid` diagnostic instead of
-reaching the mount backend. In the snapshot/row views, `fiberPhase` stays on
+reaching the mount backend. A row that passes is then handed to the official
+`McpClientHost.validate()`, which fills the runtime defaults; a row it rejects
+also skips, as `config-invalid`, with a generic
+`MCP 客户端配置校验失败：<effectiveName>` diagnostic — transport fields are
+already expanded at that point, so the validator's own text, which may carry
+plaintext credentials, is not echoed. In the snapshot/row views, `fiberPhase` stays on
 the mount-lifecycle vocabulary (`pending` for a row that never mounted) and
 the reason rides on a separate `skipReason` field (`env-missing` /
 `env-invalid` / `config-invalid` / `plugin-throw`; other skip reasons such as

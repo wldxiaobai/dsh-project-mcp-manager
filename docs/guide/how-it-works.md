@@ -91,7 +91,8 @@ English | [中文](how-it-works.zh.md)
   that browser. Without an explicit ID, the host prefers the latest top-level
   user turn (subagents and surface replacements never take it over). Lazy proxy definitions
   count once as shared overhead, and Lazy results are attributed by the proxy's
-  `server` argument. Both use the token-meter heuristic and are estimates; in
+  `server` argument. Results reuse the host's `dsh-token-meter` estimator
+  directly and definitions follow the same heuristic; both are estimates; in
   code mode (PTC) they return `unsupported: "code-mode"` instead of a misleading
   number. The registry tracks changes per session and re-emits `projectMcp/updated` after request headers, tool
   results, or a compaction surface replacement changes the figure. See

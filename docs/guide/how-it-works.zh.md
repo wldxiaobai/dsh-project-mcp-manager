@@ -63,7 +63,8 @@
   `session.deriveMessages()`，被裁剪或压缩掉的结果自然不再计入。管理页传入当前浏览器
   选中的会话 ID；未指定时优先取最近一次顶层用户回合的会话（子代理与 surface
   替换不会抢占）。Lazy 代理定义作为共享开销只计一次，Lazy 结果按代理参数里的
-  `server` 归属。两者都按 token-meter 口径估算；代码模式（PTC）下返回
+  `server` 归属。结果口径直接复用宿主 `dsh-token-meter` 的计价函数，定义口径
+  与其一致；代码模式（PTC）下返回
   `unsupported: "code-mode"` 而非误导性数字。请求头、工具结果或压缩替换 surface
   改变数字后，registry 按会话去重并重发 `projectMcp/updated`。见
   [查询面](service.zh.md#工具调用结果占用)。

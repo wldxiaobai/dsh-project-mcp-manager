@@ -77,12 +77,16 @@ MCP 工具」。分项按各自那一组单独计价，与总数可能差几个 
 ### 工具调用结果占用
 
 `resultCost()` 读会话当前的模型可见消息（`session.deriveMessages()`），对仍留在
-surface 上的每条 `tool/result` 消息按 `dsh-token-meter` 的逐条消息口径计价：
+surface 上的每条 `tool/result` 消息直接调用官方 `@deepseek-ai/dsh-token-meter` 的
+`estimateMessage` / `estimateContent` 计价——不再手写镜像其口径；非标准消息回退到
+逐块宽容计价。以最常见的块表示：
 
 ```text
 消息 = 各块价格之和 + 4（角色开销）
 文本/推理块 = ceil(字符数 / 4) + 4
 ```
+
+system 消息的空白、空块与段落分隔符由官方计价器统一处理。
 
 只有能对应到 MCP 工具调用的结果才计入。Eager 结果按
 `mcp__<生效名>__<工具>` 归属；Lazy 结果按 `mcp_call` / `mcp_describe`（以及

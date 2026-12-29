@@ -90,12 +90,18 @@ page that re-reads on that event sees a fresh number without polling.
 
 `resultCost()` reads the session's current model-visible messages
 (`session.deriveMessages()`) and prices each retained `tool/result` message with
-the same per-message heuristic `dsh-token-meter` uses:
+the official `@deepseek-ai/dsh-token-meter` estimators (`estimateMessage` /
+`estimateContent`) directly — the heuristic is no longer mirrored by hand;
+non-standard messages fall back to a tolerant per-block price. For the common
+blocks that boils down to:
 
 ```text
 message = 4 (role framing) + Σ priced blocks
 text/reasoning block = ceil(characters / 4) + 4
 ```
+
+Whitespace, empty blocks and paragraph separators in `system` messages are
+handled by the official estimator.
 
 Only results whose originating tool call is an MCP call count. Eager results are
 attributed by `mcp__<effective>__<tool>`. Lazy results are attributed by the

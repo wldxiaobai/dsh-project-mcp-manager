@@ -59,3 +59,14 @@
 - `pnpm install`（lockfile 更新到 0.4.0-rc.1，34 个包替换）与 `node .github/scripts/check-dsh-compat.mjs 0.4` 通过：依赖声明、lockfile 与包版本均在 0.4 线，`dsh-subprocess` 与官方 client 的 peer 一致，`@modelcontextprotocol/client` 2.2.0 与官方 client 依赖一致；`pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 与 lockfile 实际解析的 `@deepseek-ai/*` 集合一致。
 - `pnpm test` 全部 27 个测试脚本通过（含真 Cordis 4.3.0 下的 `McpClientHost` 隔离、`mcpManager` 占名联动、PTC / 未选根追踪、`test-dsh-0.4-contract` 与 UI 客户端接线）。
 - `tsc` 核心声明生成及 UI host / client 类型检查全部零错误。
+
+## 适配后重构（PR #41，2026-12-28）
+
+v0.15.0 发布提交之后，`refactor/dsh-0.4-apis` 把上文核对过的官方 API 真正用进代码。对外服务面、配置格式、信任门与会话隔离不变；管理页有一处可见变化（第四条）。CHANGELOG 记在 `[Unreleased]`。
+
+- **挂载走官方校验器**：`toOfficialConfig()` 改为返回官方 `ConfigInput`，只投影插件支持的字段；`closeTimeoutMs` / `expandTemplates` / `toolLoading` / `catalogDescriptionMaxLength` 等运行时默认值不再由插件镜像，交给 `McpClientHost.validate()` 补齐后再 `mount()`。被官方校验器拒绝的行以 `config-invalid` 跳过，诊断只记 `MCP 客户端配置校验失败：<生效名>`——传输字段此时已展开，校验器原文可能含明文凭据，不回显；`mount()` 本身抛错才记 `plugin-throw`。`ProjectServerState.instance` / `status` 改用官方 `McpServerInstance` / `McpConnectionStatusHandle` 类型。
+- **工具面观测只剩 `getAll()`**：`readToolDefinitions()` / `observeToolFace()` 统一只读 `tools.getAll()`，删掉 0.2 的 `schemas()` 回退（`engines.dsh` 已是 0.4 线）；`CODE_MODE_TOOL_NAME` / `isCodeModeTools()` 移到 `src/status.ts`，`context-cost.ts` 再导出。
+- **结果占用直接复用官方计价器**：`estimateMessageTokens` / `estimateContentTokens` 改为调用 `@deepseek-ai/dsh-token-meter/estimate` 的 `estimateMessage` / `estimateContent` / `ROLE_OVERHEAD`，不再手写镜像上文「官方能力与边界」里的常量；`@deepseek-ai/dsh-token-meter@0.4.0-rc.1` 成为精确运行时依赖，`pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 同步。非标准消息仍按逐块宽容口径回退；定义口径不变。
+- **管理页占用标签跟随浏览器会话**（唯一的行为修复）：DSH 0.4 的 `sessions.list()` 只枚举在线会话，「当前选中」属于各浏览器，原先按 `list().current` 冷启动对齐焦点的逻辑不再成立。UI 经全局 `useSessions` 取 `retainedBy.mainView` 的会话并以 `?sessionId=` 传给 state 路由，切换会话只重读、不改 SSE 与表单草稿；registry 删除 `hostFocusSealed` / `userChoseFocus` / `alignForegroundToHost` / `hostCurrentSessionId`，占用签名按会话去重（`contextUsageSignatures`），`contextCost(id)` / `resultCost(id)` 指定 id 不在线时保持零值而不再回退。工作区、信任与写入目标仍由宿主决定。指南 `how-it-works` / `service` / `settings-ui` 已同步。
+
+测试随重构更新：`test-lazy-naming` 把官方 `Config` 一并传给 `ctx.plugin`，对拍 MCP 工具名时由它补全关闭超时；registry / UI 用例改为断言按会话签名与 `?sessionId=` 接线。
