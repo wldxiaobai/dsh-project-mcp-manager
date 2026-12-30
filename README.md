@@ -8,8 +8,8 @@ automatically (via the official `@deepseek-ai/dsh-mcp-client`) whenever a dsh
 session opens in that project. Changes to the file hot-reload into the running
 dsh process, and tool visibility follows the session's original project
 (`session.header.cwd`). The default
-`dsh-project-mcp-manager` bundle includes the loader and the companion
-`dsh-project-mcp-ui` MCP Manager page for the web and desktop apps (two
+`@wldxiaobai/dsh-project-mcp-manager` bundle includes the loader and the companion
+`@wldxiaobai/dsh-project-mcp-ui` MCP Manager page for the web and desktop apps (two
 entries — main sidebar and settings sidebar — both opening the same panel). The UI is
 enabled by default and can be disabled independently; the loader keeps working.
 
@@ -90,8 +90,20 @@ on this basis rather than shown as zero. Details:
 
 ## Installation (mount into a profile)
 
-Install only `dsh-project-mcp-manager`; it brings the core loader and the MCP
-Manager page. How the bundle is laid out: [install](docs/guide/settings-ui.md#install).
+Install only `@wldxiaobai/dsh-project-mcp-manager`; it brings the core loader and
+the MCP Manager page. How the bundle is laid out: [install](docs/guide/settings-ui.md#install).
+
+> **Package renamed.** The npm packages now publish as
+> `@wldxiaobai/dsh-project-mcp-manager` and `@wldxiaobai/dsh-project-mcp-ui`. The
+> unscoped names are frozen at 0.13.0 (DSH 0.2) and receive no further releases.
+> Nothing else changed — the `mcp.yml` managed-block markers, the `mcp-project` /
+> `mcp-project-ui` row ids and every configuration file stay as they are — so an
+> existing profile migrates with two commands (use `desktop` for that profile):
+>
+> ```powershell
+> dsh plugin --profile web remove dsh-project-mcp-manager
+> dsh plugin --profile web add @wldxiaobai/dsh-project-mcp-manager@latest
+> ```
 
 **Prerequisite: install dsh itself** (skip if you already have it). Download
 DeepSeek Harness from the official page:
@@ -108,13 +120,13 @@ dependencies:
 
 ```powershell
 # Install the latest version with the UI included (choose your profile)
-dsh plugin --profile web add dsh-project-mcp-manager@latest
-dsh plugin --profile desktop add dsh-project-mcp-manager@latest
+dsh plugin --profile web add @wldxiaobai/dsh-project-mcp-manager@latest
+dsh plugin --profile desktop add @wldxiaobai/dsh-project-mcp-manager@latest
 # For other profiles, e.g. headless, substitute the profile name.
 
 # Pin a release version (check available versions with
-# npm view dsh-project-mcp-manager versions; bundled UI needs the coordinated release)
-dsh plugin --profile web add dsh-project-mcp-manager@<version>
+# npm view @wldxiaobai/dsh-project-mcp-manager versions; bundled UI needs the coordinated release)
+dsh plugin --profile web add @wldxiaobai/dsh-project-mcp-manager@<version>
 ```
 
 **Option 2: install directly with pnpm** (equivalent to option 1):
@@ -122,7 +134,7 @@ dsh plugin --profile web add dsh-project-mcp-manager@<version>
 ```powershell
 # dshHome defaults to %USERPROFILE%\.dsh (uses $DSH_HOME if set)
 cd $env:USERPROFILE\.dsh\profiles\web
-pnpm add dsh-project-mcp-manager@latest
+pnpm add @wldxiaobai/dsh-project-mcp-manager@latest
 ```
 
 **Option 3: local development install** — build the checkout, then link only
@@ -147,7 +159,7 @@ updated compiled output.
 > `desktop` for that profile). In the web or desktop app's Plugins page, inspect
 > the manager's two contained components. The desktop profile is managed by
 > Electron; do not use a desktop CLI `--dump-config` command to inspect it.
-> Select only `dsh-project-mcp-manager`, not its UI dependency.
+> Select only `@wldxiaobai/dsh-project-mcp-manager`, not its UI dependency.
 
 **Upgrading / pinning versions**: re-run the `add` command from option 1 with
 the desired version suffix — `@latest` upgrades to the newest release,
@@ -174,7 +186,7 @@ page, see [MCP Manager page](docs/guide/settings-ui.md).
 Go to **Settings → General → MCP management page entries**, choose
 **Configure…**, and tick the entries you want. You can turn off both entries; this
 row always stays, so you can turn them back on. The same row is on the main
-sidebar's **Plugins → `dsh-project-mcp-manager`** page, and both places change
+sidebar's **Plugins → `@wldxiaobai/dsh-project-mcp-manager`** page, and both places change
 the same setting.
 
 To remove the page but keep the loader, turn off only the `mcp-project-ui`

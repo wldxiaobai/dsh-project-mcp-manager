@@ -4,7 +4,7 @@
 
 [← 返回 README](../README.zh.md) ｜ 相关：[配置来源与分层](layers.zh.md) · [配置格式](format.zh.md) · [`${VAR}` 展开](env-expansion.zh.md) · [Lazy 设计记录](../design/lazy-mcp.md)
 
-默认 `dsh-project-mcp-manager` bundle 内的配套包 `dsh-project-mcp-ui` 在 dsh
+默认 `@wldxiaobai/dsh-project-mcp-manager` bundle 内的配套包 `@wldxiaobai/dsh-project-mcp-ui` 在 dsh
 web 端与桌面端加一个 **MCP 管理** 页面，主页左侧栏、设置页左侧栏各有一个入口：列出装载器会启动的服务器、显示每台是否在运行，并可以添加、
 开关、删除服务器，选择每台服务器的加载模式，或管理单个工具。所有改动都写进
 **受管 `mcp.yml`**，页面不改 JSON 文件，也不改遗留 `.mcp.json`。之后由装载器照常
@@ -15,15 +15,15 @@ web 端与桌面端加一个 **MCP 管理** 页面，主页左侧栏、设置页
 只需安装你所用 profile 的 **manager**：
 
 ```powershell
-dsh plugin --profile web add dsh-project-mcp-manager@latest
-dsh plugin --profile desktop add dsh-project-mcp-manager@latest
+dsh plugin --profile web add @wldxiaobai/dsh-project-mcp-manager@latest
+dsh plugin --profile desktop add @wldxiaobai/dsh-project-mcp-manager@latest
 ```
 
 插件通过 **bundle patch** 挂载：把包加入 `dsh.profile.bundles` 后，dsh 启动时
 按顺序把每个 bundle 的 patch（`dsh.bundle.patch` 指向的 `cordis.patch.yml`）合成
 为插件行。
 
-manager 以**同一精确版本**依赖 `dsh-project-mcp-ui`，会自动安装 UI。默认 bundle
+manager 以**同一精确版本**依赖 `@wldxiaobai/dsh-project-mcp-ui`，会自动安装 UI。默认 bundle
 包含 `mcp-project`（核心）与 `mcp-project-ui`（UI）两行，均默认启用。UI 保留
 精确版本的 manager peer dependency，但不再单独声明 `dsh.bundle`，不要另选 UI
 bundle。两个包必须同步发布（[版本契约](service.zh.md#对配套-ui-的语义化版本)）。
