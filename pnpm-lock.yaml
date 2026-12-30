@@ -121,12 +121,12 @@ importers:
       '@modelcontextprotocol/client':
         specifier: 2.2.0
         version: 2.2.0
+      '@wldxiaobai/dsh-project-mcp-ui':
+        specifier: workspace:0.13.1
+        version: link:packages/ui
       chokidar:
         specifier: ^5.0.0
         version: 5.0.0
-      dsh-project-mcp-ui:
-        specifier: workspace:0.13.1
-        version: link:packages/ui
       yaml:
         specifier: ^2.9.0
         version: 2.9.0
@@ -189,7 +189,7 @@ importers:
       '@types/react':
         specifier: ~18.3.1
         version: 18.3.31
-      dsh-project-mcp-manager:
+      '@wldxiaobai/dsh-project-mcp-manager':
         specifier: workspace:0.13.1
         version: link:../..
       esbuild:
