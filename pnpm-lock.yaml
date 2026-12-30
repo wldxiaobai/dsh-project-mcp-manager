@@ -122,7 +122,7 @@ importers:
         specifier: 2.2.0
         version: 2.2.0
       '@wldxiaobai/dsh-project-mcp-ui':
-        specifier: workspace:0.13.1
+        specifier: workspace:0.13.2
         version: link:packages/ui
       chokidar:
         specifier: ^5.0.0
@@ -190,7 +190,7 @@ importers:
         specifier: ~18.3.1
         version: 18.3.31
       '@wldxiaobai/dsh-project-mcp-manager':
-        specifier: workspace:0.13.1
+        specifier: workspace:0.13.2
         version: link:../..
       esbuild:
         specifier: ^0.25.0
