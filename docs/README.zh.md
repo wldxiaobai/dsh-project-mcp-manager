@@ -74,8 +74,20 @@ MCP 管理页抬头按当前会话显示两个估算：
 
 ## 安装（挂载到 profile）
 
-只需安装 `dsh-project-mcp-manager`，它同时带上核心装载器和 MCP 管理页。bundle
+只需安装 `@wldxiaobai/dsh-project-mcp-manager`，它同时带上核心装载器和 MCP 管理页。bundle
 的组成见[安装](guide/settings-ui.zh.md#安装)。
+
+> **包已改名；DSH 0.2 线使用 `dsh-0.2` dist-tag**：npm 包改为
+> `@wldxiaobai/dsh-project-mcp-manager` 与 `@wldxiaobai/dsh-project-mcp-ui` 发布。
+> `latest` 跟随 DSH 0.4 线（v0.15.x），DSH 0.2 宿主装 `@latest` 会以
+> `incompatible-version` 拒载，请用 `@dsh-0.2`。无作用域的旧包名冻结在 0.13.0，
+> 不再有新版本。其它一切不变——`mcp.yml` 受管块标记、`mcp-project` / `mcp-project-ui`
+> row id 与所有配置文件都保持原样——老 profile 两条命令即可迁移（桌面端把 `web` 换成 `desktop`）：
+>
+> ```powershell
+> dsh plugin --profile web remove dsh-project-mcp-manager
+> dsh plugin --profile web add @wldxiaobai/dsh-project-mcp-manager@dsh-0.2
+> ```
 
 **前置：安装 dsh 本体**（已安装可跳过）。推荐从官方下载页获取 DeepSeek Harness：
 <https://www.deepseek.com/harness/>。也可以从 npm 或 GitHub 安装：
@@ -90,13 +102,13 @@ npm install -g deepseek-ai/dsh         # 或从 GitHub 源码安装
 
 ```powershell
 # 安装最新版，自动包含 UI（选择你使用的 profile）
-dsh plugin --profile web add dsh-project-mcp-manager@latest
-dsh plugin --profile desktop add dsh-project-mcp-manager@latest
+dsh plugin --profile web add @wldxiaobai/dsh-project-mcp-manager@dsh-0.2
+dsh plugin --profile desktop add @wldxiaobai/dsh-project-mcp-manager@dsh-0.2
 # headless 等其他 profile 替换名字即可。
 
-# 锁定发布版本（版本号可先 npm view dsh-project-mcp-manager versions 查看；
+# 锁定发布版本（版本号可先 npm view @wldxiaobai/dsh-project-mcp-manager versions 查看；
 # 默认 UI 需要上文所述的同步发布版）
-dsh plugin --profile web add dsh-project-mcp-manager@<version>
+dsh plugin --profile web add @wldxiaobai/dsh-project-mcp-manager@<version>
 ```
 
 **方式二：直接 pnpm 安装**（与方式一等价）：
@@ -104,7 +116,7 @@ dsh plugin --profile web add dsh-project-mcp-manager@<version>
 ```powershell
 # dshHome 默认为 %USERPROFILE%\.dsh（设置了 DSH_HOME 则用其值）
 cd $env:USERPROFILE\.dsh\profiles\web
-pnpm add dsh-project-mcp-manager@latest
+pnpm add @wldxiaobai/dsh-project-mcp-manager@dsh-0.2
 ```
 
 **方式三：本地开发安装**——先构建源码仓库，再只链接根 manager 包。workspace
@@ -125,10 +137,10 @@ dsh plugin --profile web add link:<你的 dsh-mcp-project 源码目录>
 > 若直接用 pnpm 安装，请再跑一次 `dsh plugin --profile web list` 触发对账
 > （桌面端 profile 换成 `desktop`）。在 web 或桌面端的插件页检查 manager 所含的
 > 两个组件。desktop profile 由 Electron 管理，不要用桌面端 CLI `--dump-config`
-> 检查它。只选择 `dsh-project-mcp-manager`，不要另选它的 UI 依赖。
+> 检查它。只选择 `@wldxiaobai/dsh-project-mcp-manager`，不要另选它的 UI 依赖。
 
-**升级/锁定版本**：重跑方式一的 `add` 命令并带上目标版本后缀——`@latest`
-升级到最新，`@<version>` 锁定指定发布版。默认 UI 需选择上文所述的 manager/UI
+**升级/锁定版本**：重跑方式一的 `add` 命令并带上目标版本后缀——`@dsh-0.2`
+升级到 DSH 0.2 线的最新版本，`@<version>` 锁定指定发布版。默认 UI 需选择上文所述的 manager/UI
 同步发布版；按上方的兼容性表格选择与你 dsh 版本匹配的插件版本。
 
 以前单独装过 `dsh-project-mcp-ui` 的，见
@@ -149,7 +161,7 @@ headless profile 没有页面，装载器照常工作。页面用法见
 
 在 **设置 → 通用 →「MCP 管理页入口」** 点「设置…」，勾选要显示的入口。三个可以
 全部关掉；这一行始终保留，随时可以重新打开。主页 →「插件」→
-`dsh-project-mcp-manager` 页面里也有这一行，两处改的是同一份设置。
+`@wldxiaobai/dsh-project-mcp-manager` 页面里也有这一行，两处改的是同一份设置。
 
 要去掉整个页面但保留装载器，在插件管理器里只关闭 `mcp-project-ui` 组件。
 

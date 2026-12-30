@@ -4,8 +4,8 @@ English | [中文](settings-ui.zh.md)
 
 [← README](../../README.md) ｜ Related: [configuration sources and layers](layers.md) · [configuration format](format.md) · [`${VAR}` expansion](env-expansion.md) · [Lazy mode design record (Chinese)](../design/lazy-mcp.md)
 
-The companion package `dsh-project-mcp-ui`, included in the default
-`dsh-project-mcp-manager` bundle, adds an **MCP Manager** page with three entries —
+The companion package `@wldxiaobai/dsh-project-mcp-ui`, included in the default
+`@wldxiaobai/dsh-project-mcp-manager` bundle, adds an **MCP Manager** page with three entries —
 main sidebar, settings sidebar, and a Built-in plugins settings tab. It lists the servers
 the loader will run, shows whether each one is running, and lets you add,
 switch, and remove servers; choose a per-server loading mode; or manage single
@@ -19,15 +19,15 @@ and the [CLI](cli.md) can be used side by side.
 Install **only the manager** into the profile you use:
 
 ```powershell
-dsh plugin --profile web add dsh-project-mcp-manager@latest
-dsh plugin --profile desktop add dsh-project-mcp-manager@latest
+dsh plugin --profile web add @wldxiaobai/dsh-project-mcp-manager@dsh-0.2
+dsh plugin --profile desktop add @wldxiaobai/dsh-project-mcp-manager@dsh-0.2
 ```
 
 The plugin is mounted through a **bundle patch**: once the package is in
 `dsh.profile.bundles`, dsh turns each bundle's patch (the `cordis.patch.yml`
 pointed to by `dsh.bundle.patch`) into plugin rows at startup, in order.
 
-The manager depends on `dsh-project-mcp-ui` at the **same exact version**, so
+The manager depends on `@wldxiaobai/dsh-project-mcp-ui` at the **same exact version**, so
 the UI is installed automatically. Its default bundle contains `mcp-project`
 (core) and `mcp-project-ui` (UI), both enabled. The UI package keeps its exact
 manager peer dependency but no longer declares a standalone `dsh.bundle`;
@@ -118,7 +118,7 @@ changes; **Cancel** discards them. Changes made in another browser sync in too.
   when both sides changed one field, the choice you just confirmed wins.
 - You can turn off all three entries. The General row is not one of them and
   always stays, so you can turn entries back on.
-- The same row is on the main sidebar's **Plugins → `dsh-project-mcp-manager`**
+- The same row is on the main sidebar's **Plugins → `@wldxiaobai/dsh-project-mcp-manager`**
   page, and both places change the same setting. That page's README follows
   the UI language: Chinese shows `docs/README.zh.md`, other languages show the
   root `README.md`.
