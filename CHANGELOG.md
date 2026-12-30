@@ -29,6 +29,12 @@ DSH 0.4 line.
 - **Publishing moved to npm Trusted Publishing**: `.github/workflows/publish.yml`
   publishes both packages on `v*` tags with a short-lived OIDC token (no
   `NPM_TOKEN` in secrets) and tags them `dsh-0.3`.
+- The UI package now declares `repository` (the monorepo URL with
+  `directory: packages/ui`), and both packages use the canonical
+  `https://github.com/wldxiaobai/dsh-project-mcp-manager` URL: npm's provenance
+  verification, which runs automatically with Trusted Publishing, requires the
+  package's `repository.url` to match the repository named in the provenance
+  statement.
 
 ### Added
 
