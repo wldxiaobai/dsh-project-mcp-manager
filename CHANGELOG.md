@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **npm packages renamed** to the `@wldxiaobai` scope:
+  `dsh-project-mcp-manager` → `@wldxiaobai/dsh-project-mcp-manager` and
+  `dsh-project-mcp-ui` → `@wldxiaobai/dsh-project-mcp-ui`. The unscoped names
+  are frozen at 0.13.0, the last release published by the previous npm account,
+  and receive no further versions. Only the npm identity changed: the
+  managed-block markers in `mcp.yml`, the `mcp-project` / `mcp-project-ui` row
+  ids, the configuration format and the `dsh-mcp` CLI are untouched, so an
+  existing profile migrates with
+  `dsh plugin --profile <p> remove dsh-project-mcp-manager` followed by
+  `dsh plugin --profile <p> add @wldxiaobai/dsh-project-mcp-manager@latest`.
+  `cordis.patch.yml` row names, the browser bundle id and the
+  `plugins.bundle.config` key follow the package name.
+
 ## [0.15.0] - 2026-12-29
 
 Versioned together with `dsh-project-mcp-ui` 0.15.0. Adapts the plugin to the
