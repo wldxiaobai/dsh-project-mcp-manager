@@ -293,8 +293,12 @@ const reconnectSchema = z.object({
   maxAttempts: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(DEFAULT_RECONNECT.maxAttempts)
 }).default({ ...DEFAULT_RECONNECT });
 
+export const mcpLoadingModeSchema = z.enum(["eager", "lazy"]);
+export type McpLoadingMode = z.infer<typeof mcpLoadingModeSchema>;
+
 export const stdioServerSchema = z.object({
   serverName: serverNameSchema,
+  mode: mcpLoadingModeSchema.optional(),
   transport: z.literal("stdio"),
   command: z.string().min(1),
   args: z.array(z.string()).default([]),
@@ -309,6 +313,7 @@ export const stdioServerSchema = z.object({
 
 export const httpServerSchema = z.object({
   serverName: serverNameSchema,
+  mode: mcpLoadingModeSchema.optional(),
   transport: z.literal("streamable-http"),
   url: z.string().refine(isUrlOrEnvRef, "url 必须是合法 URL 或含 ${VAR} 占位的串"),
   headers: secretMapSchema,
@@ -365,11 +370,13 @@ export interface ProjectServerCatalogEntry {
  * 计算全部 (projectRoot, 原始名) → 生效名的映射：
  * 原始名在整个目录（全局行 + 所有项目行）中唯一时保持原名；否则该名的
  * 每个项目拥有者都改用 namespacedServerName（全局行参与占用判定但不改名）。
+ * 已挂载的 Eager 名称优先保留，除非被宿主全局名称占用。
  * 键 = projectKeyOf(projectRoot) + "\0" + 原始名。
  */
 export function effectiveServerNames(
   projects: ProjectServerCatalogEntry[],
-  globalNames: string[] = []
+  globalNames: string[] = [],
+  retained: ReadonlyMap<string, string> = new Map()
 ): Map<string, string> {
   const counts = new Map<string, number>();
   const add = (name: string) => counts.set(name, (counts.get(name) ?? 0) + 1);
@@ -378,12 +385,37 @@ export function effectiveServerNames(
     for (const name of project.names) add(name);
   }
   const result = new Map<string, string>();
-  for (const project of projects) {
-    for (const name of project.names) {
-      result.set(projectKeyOf(project.projectRoot) + "\0" + name, (counts.get(name) ?? 0) > 1 ? namespacedServerName(project.projectRoot, name) : name);
-    }
+  const used = new Set(globalNames);
+  const rows = projects.flatMap(({ projectRoot, names }) => names.map((name) => ({
+    projectRoot, name, key: projectKeyOf(projectRoot) + "\0" + name
+  })));
+  for (const { key } of rows) {
+    const existing = retained.get(key);
+    if (existing === undefined || used.has(existing)) continue;
+    result.set(key, existing);
+    used.add(existing);
+  }
+  for (const { projectRoot, name, key } of rows) {
+    if (result.has(key)) continue;
+    const prefixed = namespacedServerName(projectRoot, name);
+    const preferred = (counts.get(name) ?? 0) > 1 || used.has(name) ? prefixed : name;
+    const effective = availableServerName(preferred, key, used);
+    result.set(key, effective);
+    used.add(effective);
   }
   return result;
+}
+
+/** Handle collisions between a generated name and a literal or truncated name. */
+function availableServerName(preferred: string, key: string, used: ReadonlySet<string>): string {
+  let candidate = preferred;
+  let attempt = 0;
+  while (used.has(candidate)) {
+    const hash = createHash("sha256").update(`${key}\0${attempt}`).digest("hex").slice(0, 8);
+    candidate = `${preferred.slice(0, 23)}_${hash}`;
+    attempt++;
+  }
+  return candidate;
 }
 
 /**
@@ -428,7 +460,7 @@ export function serverNameFromRowId(id: string | undefined): string | undefined 
 
 /** null = 删除，string = 覆盖；缺省 key 保留旧值。 */
 export function mergeSecretPatch(previous: Record<string, string> | undefined, patch: SecretPatch): Record<string, string> {
-  const merged: Record<string, string> = { ...(previous ?? {}) };
+  const merged: Record<string, string> = { ...previous };
   for (const [key, value] of Object.entries(patch ?? {})) {
     if (value === null) delete merged[key];
     else merged[key] = value;
@@ -524,8 +556,8 @@ function instructionBytesField(input: McpServerInput): { maxInstructionBytes?: n
   return input.maxInstructionBytes === undefined ? {} : { maxInstructionBytes: input.maxInstructionBytes };
 }
 
-/** 面板输入 → 官方 @deepseek-ai/dsh-mcp-client 配置。 */
-export function toOfficialConfig(input: McpServerInput): Record<string, unknown> {
+/** 只投影插件支持的字段；运行时默认值由 McpClientHost.validate 补齐。 */
+export function toOfficialConfig(input: McpServerInput): import("@deepseek-ai/dsh-mcp-client").ConfigInput {
   const common = {
     serverName: input.serverName,
     toolCallTimeoutMs: input.toolCallTimeoutMs,
@@ -540,7 +572,7 @@ export function toOfficialConfig(input: McpServerInput): Record<string, unknown>
       command: input.command,
       args: input.args,
       env: mergeSecretPatch({}, input.env),
-      cwd: input.cwd
+      cwd: input.cwd || ""
     };
   }
   return {
@@ -553,7 +585,8 @@ export function toOfficialConfig(input: McpServerInput): Record<string, unknown>
 
 /** 输入 → cordis.patch.yml / 项目 mcp.yml 行。 */
 export function toPatchRow(input: McpServerInput, enabled = true): PatchRow {
-  const config = toOfficialConfig(input);
+  const config: Record<string, unknown> = { ...toOfficialConfig(input) };
+  if (input.mode !== undefined) config.mode = input.mode;
   if (input.tools !== undefined) config.tools = input.tools;
   return {
     id: rowIdForServerName(input.serverName),
@@ -589,13 +622,14 @@ export function serviceIdentityKeyOf(config: {
 
 /** 读取 patch 行中的 config（宽松，坏行返回 undefined）。 */
 export function configFromPatchRow(row: PatchRow | undefined): Record<string, unknown> | undefined {
-  if (row === undefined || row.name !== MCP_PLUGIN_NAME) return undefined;
+  if (row?.name !== MCP_PLUGIN_NAME) return undefined;
   if (row.config === null || typeof row.config !== "object" || Array.isArray(row.config)) return undefined;
   return row.config as Record<string, unknown>;
 }
 
 export interface McpServerView {
   serverName: string;
+  mode?: McpLoadingMode;
   transport: McpTransport | "unknown";
   enabled: boolean;
   entryId: string | undefined;
@@ -692,6 +726,7 @@ export function patchRowToView(row: PatchRow, scope?: McpScopeInfo, effectiveSer
   return {
     serverName,
     transport,
+    ...(config.mode === "lazy" || config.mode === "eager" ? { mode: config.mode } : {}),
     enabled: row.disabled !== true,
     entryId: row.id,
     ...(scope === undefined ? {} : { scope }),
@@ -717,6 +752,7 @@ export function inputFromPatchRow(row: PatchRow): McpServerInput {
   const serverName = asString(config.serverName, serverNameFromRowId(row.id) ?? "");
   const common = {
     serverName,
+    ...(config.mode === undefined ? {} : { mode: config.mode }),
     toolCallTimeoutMs: asNumber(config.toolCallTimeoutMs, DEFAULT_TOOL_CALL_TIMEOUT_MS),
     failOnStartupError: asBoolean(config.failOnStartupError, false),
     ...(typeof config.maxInstructionBytes === "number" ? { maxInstructionBytes: config.maxInstructionBytes } : {}),

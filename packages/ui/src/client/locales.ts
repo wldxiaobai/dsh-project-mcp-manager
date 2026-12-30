@@ -1,7 +1,7 @@
 /** Settings copy for the MCP panel. Keys are the locale dictionary. */
 
 export type McpUiLocaleKey =
-  | "tab"
+  | "panelLabel"
   | "intro"
   | "introHelp"
   | "open"
@@ -18,6 +18,10 @@ export type McpUiLocaleKey =
   | "addTransport"
   | "addTransportStdio"
   | "addTransportHttp"
+  | "loadingMode"
+  | "loadingModeEager"
+  | "loadingModeLazy"
+  | "statusLazyReady"
   | "addName"
   | "addNamePlaceholder"
   | "addCommand"
@@ -103,11 +107,58 @@ export type McpUiLocaleKey =
   | "userFile"
   | "profileFile"
   | "profileFileNamed"
-  | "projectFile";
+  | "projectFile"
+  | "currentWorkspace"
+  | "workspaceUnknown"
+  | "workspaceUnknownHint"
+  | "workspaceScopeNote"
+  | "trustNoticeTitle"
+  | "trustNoticeBody"
+  | "trustNoticeAction"
+  | "trustRevokeAction"
+  | "trustRevokeTitle"
+  | "trustRevokeBody"
+  | "workspaceCurrent"
+  | "workspaceServerCountOne"
+  | "workspaceServerCount"
+  | "workspaceRunningCount"
+  | "workspaceWaitingCount"
+  | "workspaceDisabledCount"
+  | "contextCostTag"
+  | "contextCostWindowShare"
+  | "contextCostHelp"
+  | "contextCostHelpNoWindow"
+  | "contextCostServerLine"
+  | "contextCostLazyProxies"
+  | "contextCostWarn"
+  | "contextCostAlert"
+  | "contextCostAria"
+  | "contextCostAriaAlert"
+  | "contextResultTag"
+  | "contextResultHelp"
+  | "contextResultHelpNoWindow"
+  | "contextResultCombined"
+  | "contextResultServerLine"
+  | "contextResultLazyName"
+  | "contextResultAria"
+  | "contextCostCodeModeTag"
+  | "contextCostCodeModeHelp"
+  | "contextCostCodeModeAria"
+  | "backToWorkspace"
+  | "entriesTitle"
+  | "entriesHint"
+  | "entriesOpen"
+  | "entriesDialogTitle"
+  | "entriesSidebar"
+  | "entriesSettingsSection"
+  | "entriesDone"
+  | "entriesReadOnly"
+  | "entriesWriteFailed"
+  | "entriesConflict";
 
 export const en: Record<McpUiLocaleKey, string> = {
-  tab: "Plugin: MCP Manager",
-  intro: "MCP servers available right now.",
+  panelLabel: "MCP Manager",
+  intro: "Configured MCP servers are listed here.",
   introHelp: "Adding, switching, and removing write to the mcp.yml managed by the mcp-manager plugin.\nFor a server read from another file, you confirm first, then the managed mcp.yml is written.",
   open: "MCP config",
   add: "Add MCP",
@@ -123,6 +174,10 @@ export const en: Record<McpUiLocaleKey, string> = {
   addTransport: "Type",
   addTransportStdio: "Local command",
   addTransportHttp: "Remote URL",
+  loadingMode: "Loading mode",
+  loadingModeEager: "Eager",
+  loadingModeLazy: "Lazy",
+  statusLazyReady: "Available on demand",
   addName: "Name",
   addNamePlaceholder: "gitlab",
   addCommand: "Command",
@@ -167,7 +222,7 @@ export const en: Record<McpUiLocaleKey, string> = {
   statusRunning: "Running",
   statusRunningOne: "Running · 1 tool",
   statusRunningCount: "Running · {count} tools",
-  statusIdle: "Enabled · waiting for a session",
+  statusIdle: "Enabled · waiting to load",
   statusOff: "Disabled",
   statusStarting: "Starting",
   statusFailed: "Failed to start",
@@ -208,12 +263,59 @@ export const en: Record<McpUiLocaleKey, string> = {
   userFile: "User mcp.yml",
   profileFile: "Profile mcp.yml",
   profileFileNamed: "Profile mcp.yml ({end})",
-  projectFile: "Workspace .dsh/mcp.yml"
+  projectFile: "Workspace .dsh/mcp.yml",
+  currentWorkspace: "Current workspace",
+  workspaceUnknown: "Current workspace not determined",
+  workspaceUnknownHint: "Open a session or send a message to determine it.",
+  workspaceScopeNote: "Automatically loads the MCP servers of the workspace you are in.",
+  trustNoticeTitle: "Workspace not trusted",
+  trustNoticeBody: "Project trust is set to allowlist, so this workspace's MCP configuration is not read. Trust it to load .dsh/mcp.yml, .dsh/mcp.json, and .mcp.json.",
+  trustNoticeAction: "Trust workspace",
+  trustRevokeAction: "Revoke trust",
+  trustRevokeTitle: "Revoke trust for this workspace?",
+  trustRevokeBody: "Until you trust it again, this workspace's project MCP configuration will not be read. User and profile servers stay loaded.",
+  workspaceCurrent: "Current",
+  workspaceServerCountOne: "1 server",
+  workspaceServerCount: "{count} servers",
+  workspaceRunningCount: "{count} running",
+  workspaceWaitingCount: "{count} on standby",
+  workspaceDisabledCount: "{count} disabled",
+  contextCostTag: "MCP {tokens}",
+  contextCostWindowShare: "{percent}% of the window",
+  contextCostHelp: "Tool definitions this session sends on every request: about {tokens} tokens, {share}.\nEstimated at roughly 4 characters per token; server instructions and conversation history are not counted. Tool-call results are counted separately in the Results tag.",
+  contextCostHelpNoWindow: "Tool definitions this session sends on every request: about {tokens} tokens.\nEstimated at roughly 4 characters per token; server instructions and conversation history are not counted. Tool-call results are counted separately in the Results tag.",
+  contextCostServerLine: "{name} · {count} tools · {tokens}",
+  contextCostLazyProxies: "Lazy proxies (shared)",
+  contextCostWarn: "Past {warn}. Consider lazy loading for the largest servers.",
+  contextCostAlert: "Past {alert}. This is a large share of every request.",
+  contextCostAria: "MCP tool definitions use about {tokens} tokens",
+  contextCostAriaAlert: "MCP tool definitions use about {tokens} tokens, past the {alert} threshold",
+  contextResultTag: "Results {tokens}",
+  contextResultHelp: "MCP tool results still in this session: about {tokens} tokens, {share}.\nEstimated at roughly 4 characters per token; results pruned or compacted away are not counted.",
+  contextResultHelpNoWindow: "MCP tool results still in this session: about {tokens} tokens.\nEstimated at roughly 4 characters per token; results pruned or compacted away are not counted.",
+  contextResultCombined: "Tool definitions {definitions} + results {results} = {total}.",
+  contextResultServerLine: "{name} · {count} calls · {tokens}",
+  contextResultLazyName: "{name} (Lazy)",
+  contextResultAria: "MCP tool results use about {tokens} tokens",
+  contextCostCodeModeTag: "MCP n/a",
+  contextCostCodeModeHelp: "This session runs in code mode (PTC): MCP tool definitions are rendered into the system prompt and MCP calls happen inside run_code, so neither can be estimated per tool. Switch to the native tool executor to see estimates.",
+  contextCostCodeModeAria: "MCP context usage cannot be estimated in code mode",
+  backToWorkspace: "Back to current workspace",
+  entriesTitle: "MCP management page entries",
+  entriesHint: "Choose where the MCP management page appears.",
+  entriesOpen: "Configure…",
+  entriesDialogTitle: "MCP management page entries",
+  entriesSidebar: "Main sidebar",
+  entriesSettingsSection: "Settings sidebar",
+  entriesDone: "Done",
+  entriesReadOnly: "This page cannot change these settings.",
+  entriesWriteFailed: "Couldn't save. Try again.",
+  entriesConflict: "These settings changed elsewhere. Press Done again to write only the fields you changed."
 };
 
 export const zh: Record<McpUiLocaleKey, string> = {
-  tab: "插件：MCP 管理",
-  intro: "这里列出当前可用的 MCP 服务器。",
+  panelLabel: "MCP 管理",
+  intro: "这里列出已配置的 MCP 服务器。",
   introHelp: "添加、开关和删除都会写入受 mcp-manager 插件管理的 mcp.yml。\n对从其他文件读到的服务器，改动前会先确认，再写入受管 mcp.yml。",
   open: "MCP 配置",
   add: "添加 MCP",
@@ -229,6 +331,10 @@ export const zh: Record<McpUiLocaleKey, string> = {
   addTransport: "类型",
   addTransportStdio: "本地命令",
   addTransportHttp: "远程地址",
+  loadingMode: "加载模式",
+  loadingModeEager: "直接加载",
+  loadingModeLazy: "按需加载",
+  statusLazyReady: "可按需连接",
   addName: "名称",
   addNamePlaceholder: "gitlab",
   addCommand: "命令",
@@ -273,7 +379,7 @@ export const zh: Record<McpUiLocaleKey, string> = {
   statusRunning: "运行中",
   statusRunningOne: "运行中 · 1 个工具",
   statusRunningCount: "运行中 · {count} 个工具",
-  statusIdle: "已启用 · 等待会话启动",
+  statusIdle: "已启用 · 等待装载",
   statusOff: "已禁用",
   statusStarting: "正在启动",
   statusFailed: "启动失败",
@@ -314,5 +420,52 @@ export const zh: Record<McpUiLocaleKey, string> = {
   userFile: "用户层 mcp.yml",
   profileFile: "profile 层 mcp.yml",
   profileFileNamed: "profile 层 mcp.yml（{end}）",
-  projectFile: "工作区层 .dsh/mcp.yml"
+  projectFile: "工作区层 .dsh/mcp.yml",
+  currentWorkspace: "当前工作区",
+  workspaceUnknown: "当前工作区未确定",
+  workspaceUnknownHint: "打开一个会话或发送一条消息后确定。",
+  workspaceScopeNote: "将自动装载当前所在工作区的 MCP 服务器。",
+  trustNoticeTitle: "工作区未受信任",
+  trustNoticeBody: "projectTrust 当前为 allowlist，因此不会读取此工作区的 MCP 配置。信任后将装载 .dsh/mcp.yml、.dsh/mcp.json 与 .mcp.json。",
+  trustNoticeAction: "信任此工作区",
+  trustRevokeAction: "取消信任",
+  trustRevokeTitle: "取消信任此工作区？",
+  trustRevokeBody: "取消后，在再次信任之前不会读取此工作区的项目层 MCP 配置。用户层与 profile 层服务器仍会装载。",
+  workspaceCurrent: "当前",
+  workspaceServerCountOne: "1 个服务器",
+  workspaceServerCount: "{count} 个服务器",
+  workspaceRunningCount: "{count} 运行中",
+  workspaceWaitingCount: "{count} 待使用",
+  workspaceDisabledCount: "{count} 已禁用",
+  contextCostTag: "MCP {tokens}",
+  contextCostWindowShare: "占窗口 {percent}%",
+  contextCostHelp: "这个会话每次请求都要带的工具定义：约 {tokens} token，{share}。\n按约 4 字符/token 估算，不含服务器 instructions 与对话历史；调用结果另见「结果」标签。",
+  contextCostHelpNoWindow: "这个会话每次请求都要带的工具定义：约 {tokens} token。\n按约 4 字符/token 估算，不含服务器 instructions 与对话历史；调用结果另见「结果」标签。",
+  contextCostServerLine: "{name} · {count} 个工具 · {tokens}",
+  contextCostLazyProxies: "Lazy 代理（共享）",
+  contextCostWarn: "已超过 {warn}，定义较大的服务器可以考虑改用懒加载。",
+  contextCostAlert: "已超过 {alert}，每次请求都要占很大一块。",
+  contextCostAria: "MCP 工具定义约占 {tokens} token",
+  contextCostAriaAlert: "MCP 工具定义约占 {tokens} token，已超过 {alert} 阈值",
+  contextResultTag: "结果 {tokens}",
+  contextResultHelp: "这个会话里仍保留的 MCP 工具调用结果：约 {tokens} token，{share}。\n按约 4 字符/token 估算；已裁剪或压缩掉的结果不计。",
+  contextResultHelpNoWindow: "这个会话里仍保留的 MCP 工具调用结果：约 {tokens} token。\n按约 4 字符/token 估算；已裁剪或压缩掉的结果不计。",
+  contextResultCombined: "工具定义 {definitions} + 调用结果 {results} = 合计 {total}。",
+  contextResultServerLine: "{name} · {count} 次调用 · {tokens}",
+  contextResultLazyName: "{name}（Lazy）",
+  contextResultAria: "MCP 工具调用结果约占 {tokens} token",
+  contextCostCodeModeTag: "MCP 无法估算",
+  contextCostCodeModeHelp: "这个会话运行在代码模式（PTC）：MCP 工具定义被渲染进系统提示词，MCP 调用又嵌在 run_code 内部，两份口径都无法按工具估算。切回原生工具执行器即可看到估算。",
+  contextCostCodeModeAria: "代码模式下无法估算 MCP 上下文占用",
+  backToWorkspace: "回到当前工作区",
+  entriesTitle: "MCP 管理页入口",
+  entriesHint: "选择在哪些位置显示 MCP 管理页。",
+  entriesOpen: "设置…",
+  entriesDialogTitle: "MCP 管理页入口设置",
+  entriesSidebar: "主页左侧栏",
+  entriesSettingsSection: "设置页左侧栏",
+  entriesDone: "完成",
+  entriesReadOnly: "当前页面没有修改权限。",
+  entriesWriteFailed: "保存失败，请重试。",
+  entriesConflict: "这些设置已在别处更新。再次点「完成」只会提交你改动过的项。"
 };

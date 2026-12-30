@@ -40,7 +40,7 @@ export async function readPatchFile(path: string): Promise<string> {
 }
 
 /** 校验整份 patch 文本：可解析且顶层是数组。不解出/写回任何值。 */
-export async function validatePatchText(raw: string): Promise<void> {
+export function validatePatchText(raw: string): void {
   const doc = parseDocument(raw, { logLevel: "silent" });
   if (doc.errors.length > 0) {
     throw new Error("cordis.patch.yml 解析失败：" + String(doc.errors[0]?.message ?? doc.errors[0]));
@@ -127,7 +127,7 @@ export function replaceManagedBlock(raw: string, rows: PatchRow[]): string {
     // 删除最后一批受管行后，原文件可能只剩注释；此时必须补回流式空数组，
     // 否则文件不再是合法顶层数组。
     const meaningful = next.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"));
-    if (meaningful.length === 0) return next.replace(/\s*$/, "") + "\n[]\n";
+    if (meaningful.length === 0) return next.trimEnd() + "\n[]\n";
     return next;
   }
 
@@ -140,7 +140,9 @@ export function replaceManagedBlock(raw: string, rows: PatchRow[]): string {
     const index = raw.lastIndexOf("[]");
     return raw.slice(0, index) + block + raw.slice(index + 2);
   }
-  const prefix = raw.length === 0 ? "" : raw.endsWith("\n") ? "\n" : "\n\n";
+  let prefix = "\n\n";
+  if (raw.length === 0) prefix = "";
+  else if (raw.endsWith("\n")) prefix = "\n";
   return raw + prefix + block;
 }
 
@@ -222,7 +224,7 @@ async function writeManagedBlockLocked(
       raw = "";
     }
     const next = replaceManagedBlock(raw, rowsFrom(raw));
-    await validatePatchText(next);
+    validatePatchText(next);
     await writeFileAtomic(path, next);
     return next;
   });

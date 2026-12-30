@@ -10,8 +10,10 @@
  * settle 时再发一次。插件原有导出（`inject`、
  * `globalNames()`、`activeProfile()`）不变。
  */
-import type { McpAddDraft, McpServerRuntimeView, McpWriteTarget, ProjectFileState, ProjectMcpRegistry, ProjectServerState } from "./registry.js";
+import type { McpAddDraft, McpServerRuntimeView, McpWriteTarget, ProjectFileState, ProjectMcpRegistry, ProjectServerState, ProjectTrustState } from "./registry.js";
+import type { McpLoadingMode } from "./model.js";
 import type { McpRowSource } from "./json-file.js";
+import type { McpContextCost, McpResultCost } from "./context-cost.js";
 
 /** cordis 服务名；经 `ctx.provide` / `ctx.get` / `ctx.projectMcp` 取用。 */
 export const PROJECT_MCP_SERVICE = "projectMcp";
@@ -29,12 +31,26 @@ export interface ProjectMcpService {
   /** 行级内存 view；进 enqueue 与对账互斥，不读盘。 */
   serverView(projectRoot: string, rawName: string): Promise<McpServerRuntimeView | undefined>;
   globalState(rawName: string): ProjectServerState | undefined;
+  /**
+   * 某个会话可见的 MCP 工具定义占多少上下文（同步、只读内存）。
+   * 不传 `sessionId` 时取当前活动会话（宿主选中或最近一次顶层用户回合）；
+   * 没有会话时 `sessionId` 为 null。代码模式（PTC）会话返回 `unsupported: "code-mode"`。
+   */
+  contextCost(sessionId?: string): McpContextCost;
+  /**
+   * 某个会话当前仍保留的 MCP 工具调用结果占多少上下文（同步、只读内存）。
+   * 不传 `sessionId` 时与 `contextCost()` 选同一个会话；被裁剪或压缩掉的结果不计。
+   * 代码模式（PTC）会话返回 `unsupported: "code-mode"`。
+   */
+  resultCost(sessionId?: string): McpResultCost;
   /** 触发一次全量对账（等同 `registry.reconcileNow()`）。 */
   reload(): Promise<void>;
   /** 打开该来源对应作用域的受管 yml（经宿主注入的 openPath）；返回文件路径。 */
   openConfigFile(source: McpRowSource, projectRoot: string): Promise<string>;
   /** 启用/停用一台服务器（只写受管 yml；其它来源落同身份行或 disabled 占位）。 */
   setServerEnabled(source: McpRowSource, projectRoot: string, rawName: string, enabled: boolean): Promise<string>;
+  /** 切换加载模式：仅写受管 yml、保留 disabled；返回路径，不等待写后对账（需等待可 reload）。 */
+  setLoadingMode(source: McpRowSource, projectRoot: string, rawName: string, mode: McpLoadingMode): Promise<string>;
   /** 删除一台服务器（yml 行就地移除；其它来源落 disabled 占位行遮蔽）。 */
   removeServer(source: McpRowSource, projectRoot: string, rawName: string): Promise<string>;
   /** 单个工具的可见开关（写入受管 yml 的 tools.allow/deny）。 */
@@ -43,6 +59,14 @@ export interface ProjectMcpService {
   toolStates(projectRoot: string, rawName: string): { name: string; enabled: boolean }[];
   /** 该来源对应作用域的受管 yml 路径（只读层/解析不出 profile 时为 undefined）。 */
   managedPathFor(source: McpRowSource, projectRoot: string): string | undefined;
+  /**
+   * 某个 workspace 的项目层信任状态。`inherit` 模式（缺省）下 `required` 为
+   * false、`trusted` 恒为 true；`allowlist` 模式下未信任的 workspace 不读其
+   * `.dsh/mcp.yml`、`.dsh/mcp.json` 与 `.mcp.json`。
+   */
+  trustState(projectRoot: string): ProjectTrustState;
+  /** 信任/取消信任一个已发现的工作区；写 `$DSH_HOME/mcp-trust.json` 并重新对账。 */
+  setProjectTrusted(projectRoot: string, trusted: boolean): Promise<ProjectTrustState>;
   /** 确保受管 yml 存在（没有则创建空受管块）并返回其路径。 */
   prepareManagedYml(source: McpRowSource, projectRoot: string): Promise<string>;
   /** 添加对话框当前能写的位置：当前工作区、用户层、当前 profile。 */
@@ -58,13 +82,18 @@ export function bindProjectMcpService(registry: ProjectMcpRegistry): ProjectMcpS
     snapshot: () => registry.snapshot(),
     serverView: (projectRoot, rawName) => registry.serverView(projectRoot, rawName),
     globalState: (rawName) => registry.globalState(rawName),
+    contextCost: (sessionId) => registry.contextCost(sessionId),
+    resultCost: (sessionId) => registry.resultCost(sessionId),
     reload: () => registry.reconcileNow(),
     openConfigFile: (source, projectRoot) => registry.openConfigFile(source, projectRoot),
     setServerEnabled: (source, projectRoot, rawName, enabled) => registry.setServerEnabled(source, projectRoot, rawName, enabled),
+    setLoadingMode: (source, projectRoot, rawName, mode) => registry.setLoadingMode(source, projectRoot, rawName, mode),
     removeServer: (source, projectRoot, rawName) => registry.removeServer(source, projectRoot, rawName),
     setToolEnabled: (source, projectRoot, rawName, tool, enabled) => registry.setToolEnabled(source, projectRoot, rawName, tool, enabled),
     toolStates: (projectRoot, rawName) => registry.toolStates(projectRoot, rawName),
     managedPathFor: (source, projectRoot) => registry.managedPathFor(source, projectRoot),
+    trustState: (projectRoot) => registry.trustState(projectRoot),
+    setProjectTrusted: (projectRoot, trusted) => registry.setProjectTrusted(projectRoot, trusted),
     prepareManagedYml: (source, projectRoot) => registry.prepareManagedYml(source, projectRoot),
     writeTargets: () => registry.writeTargets(),
     addServer: (source, projectRoot, draft) => registry.addServer(source, projectRoot, draft),

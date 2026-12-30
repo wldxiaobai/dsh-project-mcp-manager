@@ -9,6 +9,7 @@ export interface AddDraft {
   readonly scope: AddScope;
   readonly name: string;
   readonly transport: AddKind;
+  readonly mode?: "eager" | "lazy";
   readonly command: string;
   readonly args: string;
   readonly url: string;
@@ -17,7 +18,7 @@ export interface AddDraft {
 }
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
-const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const ENV_KEY_RE = /^[A-Za-z_]\w*$/;
 
 export type AddValidationError =
   | { readonly kind: "target" }
@@ -83,6 +84,7 @@ export function validateAddDraft(draft: AddDraft, targets: readonly McpUiWriteTa
       projectRoot: target.projectRoot,
       serverName: name,
       transport: draft.transport === "http" ? "streamable-http" : "stdio",
+      ...(draft.mode === "lazy" ? { mode: draft.mode } : {}),
       ...fields.fields
     }
   };
@@ -116,7 +118,7 @@ export type ConfirmationCopy =
 
 export function confirmationCopy(pending: {
   readonly kind: "server" | "tool";
-  readonly action?: "enable" | "disable" | "remove";
+  readonly action?: "enable" | "disable" | "remove" | "mode";
   readonly row: Pick<McpUiServer, "serverName" | "needsYmlTakeover">;
 }, file: string, yml: string): ConfirmationCopy {
   if (pending.kind === "server" && pending.action === "remove" && !pending.row.needsYmlTakeover) {
@@ -129,7 +131,7 @@ type PanelTranslate = (key: McpUiLocaleKey, params?: Record<string, unknown>) =>
 
 export interface ConfirmationPending {
   readonly kind: "server" | "tool";
-  readonly action?: "enable" | "disable" | "remove";
+  readonly action?: "enable" | "disable" | "remove" | "mode";
   readonly row: Pick<McpUiServer, "serverName" | "needsYmlTakeover" | "layer" | "filePath" | "managedPath">;
 }
 
@@ -167,6 +169,19 @@ export function badgeTone(row: Pick<McpUiServer, "needsYmlTakeover" | "active">)
   if (row.needsYmlTakeover) return "warning";
   if (row.active) return "success";
   return "neutral";
+}
+
+export type TrustChrome = "notice" | "revoke" | "hidden";
+
+/** allowlist 且已确定当前工作区时：未信任出提示条，已信任出取消信任。 */
+export function trustChrome(
+  trust: { required: boolean; trusted: boolean | null } | undefined,
+  activeProject: string | null
+): TrustChrome {
+  if (trust?.required !== true || activeProject === null || activeProject === "") return "hidden";
+  if (trust.trusted === true) return "revoke";
+  if (trust.trusted === false) return "notice";
+  return "hidden";
 }
 
 export function addPathForTarget(target: McpUiWriteTarget | undefined, showUserPath: (path: string) => string): string {

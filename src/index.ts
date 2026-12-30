@@ -10,17 +10,36 @@
  * 运行时行为见 registry.ts 的类注释。
  */
 import { Context } from "@deepseek-ai/cordis";
-import { MCP_PLUGIN_NAME } from "./mcp-file.js";
+import Schema from "@deepseek-ai/schemastery";
+import { McpClientHost } from "@deepseek-ai/dsh-mcp-client";
+import { hostServerNames } from "./host-names.js";
 import { PROFILE_ENV } from "./dsh-paths.js";
 import { ProjectMcpRegistry, profileNameFromConfigPath } from "./registry.js";
 import { bindProjectMcpService, PROJECT_MCP_SERVICE } from "./service.js";
+import { resolveProjectTrustMode, type ProjectTrustMode } from "./trust.js";
 
 export { bindProjectMcpService, PROJECT_MCP_SERVICE, PROJECT_MCP_UPDATED_EVENT, type ProjectMcpService } from "./service.js";
-export type { FiberPhaseView, McpAddDraft, McpServerRuntimeView, McpWriteTarget, ProjectFileState, ProjectServerPhase, ProjectServerState } from "./registry.js";
-export type { McpScopeInfo, McpServerView, McpTransport, ReconnectConfig, ToolFilter } from "./model.js";
-export { serviceIdentityKeyOf } from "./model.js";
+export type { FiberPhaseView, McpAddDraft, McpServerRuntimeView, McpWriteTarget, ProjectFileState, ProjectServerPhase, ProjectServerState, ProjectTrustState } from "./registry.js";
+export type { McpLoadingMode, McpScopeInfo, McpServerView, McpTransport, ReconnectConfig, ToolFilter } from "./model.js";
+export { projectKeyOf, serviceIdentityKeyOf } from "./model.js";
 export type { PatchRow } from "./mcp-file.js";
 export type { McpRowSource } from "./json-file.js";
+export type { ContextCostLevel, McpContextCost, McpResultCost, McpResultServerCost, McpServerContextCost } from "./context-cost.js";
+export {
+  CODE_MODE_TOOL_NAME,
+  CONTEXT_COST_ALERT_TOKENS,
+  CONTEXT_COST_WARN_TOKENS,
+  contextCostLevel,
+  contextCostSignature,
+  estimateContentTokens,
+  estimateMessageTokens,
+  estimateSchemaTokens,
+  isCodeModeTools,
+  mcpContextCost,
+  mcpResultCost,
+  mcpServerOfTool,
+  resultCostSignature
+} from "./context-cost.js";
 
 export const name = "dsh-project-mcp-manager";
 /** agents 为硬依赖：宿主启动早期插件行先于 agents 服务装载时，等待其就绪后再 apply，
@@ -29,35 +48,34 @@ export const inject = ["tools", "agents"];
 
 /** 显式指定 profile 名的环境变量（实现在 dsh-paths.ts，registry 的校验共用）。 */
 export { PROFILE_ENV } from "./dsh-paths.js";
+/** 覆盖项目层信任模式的环境变量（headless/CI；优先于插件 Config）。 */
+export { PROJECT_TRUST_ENV } from "./trust.js";
+export type { ProjectTrustMode } from "./trust.js";
 
-export function apply(ctx: Context) {
-  const registry = new ProjectMcpRegistry(ctx as any, {
-    /** 全局已装载 mcp-client 行的 serverName：从 loader include entry 的
-     *  config.patches（dsh-app-boot 传入的已生效 patch 配置，含 bundle 层
-     *  与 profile patch 层全部行）提取；loader.entries() 本身只暴露顶层
-     *  include entry，子树行必须经 patches 展开。 */
-    globalNames: async () => {
-      try {
-        const loader = (ctx as any).loader;
-        if (loader === undefined || typeof loader.entries !== "function") return [];
-        const names: string[] = [];
-        for (const entry of loader.entries()) {
-          const patches = entry?.config?.patches ?? entry?.options?.config?.patches;
-          if (!Array.isArray(patches)) continue;
-          for (const patch of patches) {
-            const rows = Array.isArray(patch?.insert) ? patch.insert : [];
-            for (const row of rows) {
-              if (row?.name !== MCP_PLUGIN_NAME || row?.disabled === true) continue;
-              const serverName = row?.config?.serverName;
-              if (typeof serverName === "string" && serverName !== "") names.push(serverName);
-            }
-          }
-        }
-        return [...new Set(names)];
-      } catch {
-        return [];
-      }
-    },
+/**
+ * 插件配置（宿主 Loader 按此校验 bundle 行的 `config`）。
+ *
+ * `projectTrust` 缺省 `inherit`：与旧行为一致，总是读取项目层三个文件。
+ * `allowlist` 时只读取 `$DSH_HOME/mcp-trust.json` 里记录的 workspace；未信任的
+ * workspace 连配置文件都不读——`stdio` 行是可执行代码载体，这一步必须在读取前
+ * 挡住，而不是读取后再决定装不装。环境变量 `DSH_MCP_PROJECT_TRUST` 优先于此值。
+ */
+export const Config = Schema.object({
+  projectTrust: Schema.union(["inherit", "allowlist"]).default("inherit")
+});
+
+export interface PluginConfig {
+  projectTrust?: ProjectTrustMode;
+}
+
+export function apply(ctx: Context, config: PluginConfig = {}) {
+  // 本插件为自有子实例构造独立的隔离宿主：既不与 Desktop/Web 的官方
+  // McpServerManager 争抢根级 `mcpClientHost` 服务，又能把 `tools.register`
+  // 纳入本插件的工具目录追踪（PTC / 未选根下仍能完整展开跨工作区 deny）。
+  const registry = new ProjectMcpRegistry(ctx, {
+    createMcpHost: (hostCtx) => new McpClientHost(hostCtx),
+    projectTrust: resolveProjectTrustMode(config.projectTrust),
+    globalNames: async () => hostServerNames(ctx),
     /** 当前 profile 名：`DSH_MCP_PROFILE` 优先；否则从 loader 根 include 的
      *  config.path（`<dshHome>/profiles/<name>/cordis.yml`）解析，再退回
      *  `ctx.baseUrl`（同目录）。解析不出返回 undefined → 不读 profile 用户层。 */
@@ -66,7 +84,7 @@ export function apply(ctx: Context) {
       const override = process.env[PROFILE_ENV];
       if (typeof override === "string" && override !== "") return override;
       try {
-        const loader = (ctx as any).loader;
+        const loader = typeof ctx.get === "function" ? ctx.get("loader") as any : (ctx as any).loader;
         if (loader !== undefined && typeof loader.entries === "function") {
           for (const entry of loader.entries()) {
             const resolved = profileNameFromConfigPath(entry?.config?.path ?? entry?.options?.config?.path);
@@ -79,6 +97,15 @@ export function apply(ctx: Context) {
       return profileNameFromConfigPath((ctx as any).baseUrl);
     }
   });
+
+  // 官方 mcpManager 状态事件很频繁，仅在名称集合真正变化时触发重对账。
+  let previousHostNames = JSON.stringify(hostServerNames(ctx));
+  (ctx as any).on("mcp-manager/status", () => {
+    const current = JSON.stringify(hostServerNames(ctx));
+    if (current === previousHostNames) return;
+    previousHostNames = current;
+    void registry.reconcileNow().catch(() => ctx.logger.warn("官方 MCP 名称变化后重新对账失败"));
+  }, { global: true });
 
   // 查询面经 cordis 服务暴露；registry 的装载/清理由其自身在构造时经
   // ctx.on / ctx.effect 注册，provide 同时钉住引用（fiber 卸载时注销服务）。

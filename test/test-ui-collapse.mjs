@@ -10,7 +10,7 @@ function pass(name) {
 const row = (partial) => ({
   serverName: partial.serverName,
   source: partial.source,
-  projectRoot: partial.projectRoot ?? "D:\\proj",
+  projectRoot: partial.projectRoot ?? String.raw`D:\proj`,
   layer: partial.layer ?? "project",
   needsYmlTakeover: partial.needsYmlTakeover ?? (!String(partial.source).endsWith("yml") && partial.source !== "dsh-project"),
   serviceKey: partial.serviceKey ?? null
@@ -45,8 +45,8 @@ const names = (logical) => logical.map((item) => item.winner.serverName);
 }
 
 {
-  const left = row({ serverName: "godot", source: "dsh-project", projectRoot: "D:\\a", serviceKey: "s\0node\0a.js" });
-  const right = row({ serverName: "godot2", source: "dsh-project-json", projectRoot: "D:\\b", serviceKey: "s\0node\0a.js" });
+  const left = row({ serverName: "godot", source: "dsh-project", projectRoot: String.raw`D:\a`, serviceKey: "s\0node\0a.js" });
+  const right = row({ serverName: "godot2", source: "dsh-project-json", projectRoot: String.raw`D:\b`, serviceKey: "s\0node\0a.js" });
   assert.deepEqual(names(collapseServers([left, right])), ["godot", "godot2"]);
   pass("identity collapse does not cross projects");
 }

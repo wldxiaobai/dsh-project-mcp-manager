@@ -6,85 +6,80 @@
 `.dsh/mcp.json` 写入 MCP 服务器配置，在该项目开启 dsh 会话时自动装载（经官方
 `@deepseek-ai/dsh-mcp-client`），文件改动热重载到运行中的 dsh 进程，并按会话
 原始项目（`session.header.cwd`）控制工具可见性。`dsh-project-mcp-manager` 的默认 bundle 包含装载器和
-配套包 `dsh-project-mcp-ui` 提供的 web 端与桌面端设置页。UI 默认启用，可以
-单独停用；装载器继续工作。
+配套包 `dsh-project-mcp-ui` 提供的 web 端与桌面端 MCP 管理页（主页左侧栏、设置页
+左侧栏两个入口，打开同一个页面）。
+UI 默认启用，可以单独停用；装载器继续工作。
 
-**能力边界**（dsh ≥ 0.2.1-rc.2）：协议、重连、工具名、resources 与服务器
-instructions 归官方 client。发行版 profile 已经装了共享的 MCP 资源工具。官方
-配置是 profile 层 Cordis patch（该层自有 HMR）加上 `plugin_manager`。宿主还没做、
-仍由本插件负责的是：
+**Eager 模式的能力边界**（dsh ≥ 0.4.0-rc.1）：协议、重连、工具名、resources 与服务器
+instructions 归官方 client。发行版 profile 已装共享的 MCP 资源工具，Web/Desktop 也
+内置了全局级的 `@deepseek-ai/dsh-mcp-manager`。官方配置是 profile 层 Cordis patch
+（该层自有 HMR）、`plugin_manager` 与官方管理器。宿主还没做、仍由本插件负责的是
+（详见[官方能力对照与迁移](guide/migration.zh.md)）：
 
 1. 项目级发现：`<projectRoot>/.dsh/mcp.yml`、`.dsh/mcp.json`，以及只读的遗留
    `.mcp.json`。
-2. 按会话原始项目（`session.header.cwd`）隔离工具可见性。`working_directory`
-   不挪这个焦点。
-3. MCP 专用配置格式、`dsh-mcp` CLI 和设置页。
+2. 按会话原始项目（`session.header.cwd`）隔离工具可见性；改变执行目录不改变项目归属。
+3. MCP 专用配置格式、`dsh-mcp` CLI 和 MCP 管理页。
 
 项目文件热重载是本插件自己的文件监听，不替代官方 profile HMR。**传输类型由官方
-client 决定。** v0.9.x 面向 dsh `0.2` 线（从 0.2.1-rc.2 起，`engines.dsh` 为
-`^0.2.1-rc.2`）。dsh 0.2.0 继续用插件 v0.8.2。仍在 dsh 0.1.5 上的宿主继续用插件
-v0.6.0。
+client 决定。**
+
+**支持的 dsh 版本：**
+
+| 插件版本 | dsh 版本 |
+|---|---|
+| v0.15.x | `0.4` 线，从 `0.4.0-rc.1` 起（`engines.dsh`：`^0.4.0-rc.1`） |
+| v0.14.x | `0.3` 线，从 `0.3.0-rc.1` 起（`engines.dsh`：`^0.3.0-rc.1`） |
+| v0.11.x – v0.13.x | `0.2` 线，从 `0.2.2-rc.1` 起（`engines.dsh`：`^0.2.2-rc.1`） |
+| v0.10.x | `0.2.1-rc.2` – `0.2.1-rc.5` |
+| v0.7.x – v0.8.x | `0.2.0` 线，从 `0.2.0-rc.2` 起 |
+| v0.6.0 | `0.1.5` |
 
 若这个插件对你有帮助，欢迎给仓库点一颗
 [star](https://github.com/wldxiaobai/dsh-project-mcp-manager)。遇到问题、宿主
 不适配或有想法，请开
 [Issue](https://github.com/wldxiaobai/dsh-project-mcp-manager/issues)——哪怕几句话也很有用。
 
-## 文档
+## DSH 0.4.0-rc.1 按需加载
 
-功能说明已拆分到 `docs/`，中英双版并存：
+在 MCP 管理页把指定服务器的「加载模式」设为「按需加载」，或在
+`.dsh/mcp.json` 的 `mcpServers` 条目中添加 `"mode": "lazy"`。
+在受管 `mcp.yml` 行中，对应字段是 `config.mode`。缺省为 `eager`。
 
-- [配置格式](guide/format.zh.md)——原生 YAML 受管块、JSON 方言、与
-  cordis 方言的差异。
-- [设置页](guide/settings-ui.zh.md)——使用默认包含的 UI、看懂服务器列表、添加服务器
-  （含从剪贴板填入）、开关、删除与管理工具。
-- [配置来源与分层](guide/layers.zh.md)——七层来源模型、影子优先序、
-  全局装载 vs 项目装载，以及只读的遗留 Claude Code 层。
-- [`${VAR}` 展开](guide/env-expansion.zh.md)——装载时插值与对应诊断。
-- [CLI `dsh-mcp`](guide/cli.zh.md)——作用域、写入格式与独占契约。
-- [查询面](guide/service.zh.md)——`ctx.projectMcp`、`projectMcp/updated` 事件、
-  包入口导出的视图类型，以及对配套 UI 的语义化版本承诺。
+Lazy 支持 stdio 和 Streamable HTTP。使用 `mcp_search` 搜索工具，
+`mcp_describe` 查看完整 Schema，再用 `mcp_call` 调用。搜索会连接当前会话
+可见的 Lazy 服务器以发现工具。传入 `server` 可只查一台。工具目录按连接缓存，
+每个会话首次搜索时独立连接，连接保持至会话结束或条目卸载。工具允许和拒绝规则适用于三个代理。
 
-设计与发布记录（中文）：[dsh 0.2.1-rc.2 适配记录](design/adaptation-dsh-0.2.1-rc.2.md) ·
-[dsh 0.2.0-rc.2 适配记录](design/adaptation-dsh-0.2.0-rc.2.md) ·
-[dsh 0.1.6-alpha.2 适配方案](design/adaptation-dsh-0.1.6-alpha.2.md) ·
-[dsh 0.1.5-rc.2 适配记录](design/adaptation-dsh-0.1.5-rc2.md) ·
-[dsh 0.1.5-rc.1 适配记录](design/adaptation-dsh-0.1.5-rc1.md) ·
-[dsh 0.1.2-rc.1 适配记录](design/adaptation-dsh-0.1.2-rc1.md) ·
-[JSON 配置层设计提案](design/proposal-json-mcp-config.md) ·
-[运行时稳健性与 JSON 互通提案](design/proposal-runtime-robustness-and-json-interop.md) ·
-[v0.9.0 发布说明](releases/v0.9.0.md) ·
-[v0.8.2 发布说明](releases/v0.8.2.md) ·
-[v0.7.2 发布说明](releases/v0.7.2.md) ·
-[v0.7.1 发布说明](releases/v0.7.1.md) ·
-[v0.7.0 发布说明](releases/v0.7.0.md) ·
-[v0.6.0 发布说明](releases/v0.6.0.md) ·
-[v0.4.3 发布说明](releases/v0.4.3.md) ·
-[v0.4.2 发布说明](releases/v0.4.2.md) ·
-[v0.4.1 发布说明](releases/v0.4.1.md) ·
-[v0.4.0 发布说明](releases/v0.4.0.md) ·
-[v0.3.1 发布说明](releases/v0.3.1.md)。
+需要 DSH Resources 集成、服务器 instructions 或按单个注册工具配置宿主策略时，
+使用 Eager。Lazy 处理 MCP 工具调用，文本和图片走 DSH 的 MCP 结果转换。
+连接失败后，可在下一次请求时重试。
 
-代码审查记录（中文）：[v0.3.1 以来 TypeScript 变更审查](code-review/ts-review-since-v0.3.1.zh.md) ·
-[v0.4.3 至 v0.6.0](code-review/ts-review-v0.4.3-to-v0.6.0.zh.md) ·
-[7e0088d 至 804662f（审查落地复查）](code-review/ts-review-7e0088d-to-804662f.zh.md) ·
-[feat/adapt-dsh-0.2.0-rc.2（v0.7.0）](code-review/review-feat-adapt-dsh-0.2.0-rc.2.zh.md)。
+## 抬头里的上下文占用
 
-本地测试与维护记录：[v0.8.0 npm Web 下载验证](testing/v0.8.0-npm-web.zh.md) ·
-[本地测试产物与目录说明](testing/local-artifacts.zh.md)。
+MCP 管理页抬头按当前会话显示两个估算：
+
+- **MCP**：模型可见的 MCP 工具定义（schema 与描述）占用，按服务器分组；可见的
+  `mcp_search`、`mcp_describe`、`mcp_call` 定义作为 Lazy 共享开销只计一次。
+- **结果**：当前 surface 上仍保留的 MCP 工具调用结果，包括经 Lazy
+  `mcp_search`、`mcp_describe`、`mcp_call` 返回的全部结果；被工具结果裁剪器裁掉
+  或被压缩移除的不再计入。
+
+两者都按宿主的「4 字符约 1 token」口径估算，不是 provider 精确计数，也不含服务器
+`instructions` 与对话历史。没有会话或没有可计价内容时不显示标签；点开标签可看
+分服务器明细与占上下文窗口的比例，「结果」气泡还给定义与结果的合计。请求头、工具
+结果或压缩改写 surface 后数字会自动刷新，不需要轮询。当前会话走代码模式（PTC）时
+两个标签合并为一个 `MCP 无法估算`，明确标注无法按此口径估算而非给零。详见
+[MCP 管理页](guide/settings-ui.zh.md#mcp-上下文占用)与
+[查询面](guide/service.zh.md#工具调用结果占用)。
 
 ## 安装（挂载到 profile）
 
-插件通过 **bundle patch** 挂载：把包加入 `dsh.profile.bundles` 后，dsh 启动时
-按顺序合成每个 bundle 的 patch（`dsh.bundle.patch` 指向的 `cordis.patch.yml`）
-作为插件行。manager 的默认 bundle 包含 `mcp-project`（核心装载器）与
-`mcp-project-ui`（设置页）两行，自动安装同一精确版本的 UI 依赖；UI 包不再
-单独声明 `dsh.bundle`，不应再作为独立 bundle 选择。
+只需安装 `dsh-project-mcp-manager`，它同时带上核心装载器和 MCP 管理页。bundle
+的组成见[安装](guide/settings-ui.zh.md#安装)。
 
-> 核心加 UI 的默认 bundle 已纳入源码版本 **0.8.0**。下列 npm 示例在两个
-> 0.8.0 包同步发布后才提供这个布局；Git 标签不会自动发布 npm 或更新 `latest`。
-
-**前置：安装 dsh 本体**（尚未安装 dsh 的用户）：
+**前置：安装 dsh 本体**（已安装可跳过）。推荐从官方下载页获取 DeepSeek Harness：
+<https://www.deepseek.com/harness/>。也可以从 npm 或 GitHub 安装：
 
 ```powershell
 npm install -g @deepseek-ai/dsh        # npm 官方包
@@ -135,87 +130,45 @@ dsh plugin --profile web add link:<你的 dsh-mcp-project 源码目录>
 
 **升级/锁定版本**：重跑方式一的 `add` 命令并带上目标版本后缀——`@latest`
 升级到最新，`@<version>` 锁定指定发布版。默认 UI 需选择上文所述的 manager/UI
-同步发布版。v0.9.x 需要 dsh 0.2.1-rc.2 或更新的 `0.2` 发布版（`engines.dsh`：
-`^0.2.1-rc.2`）。v0.7.x 与 v0.8.x 需要 dsh 0.2.0-rc.2（`0.2.0` 线）。
-dsh 0.1.5 继续用插件 `@0.6.0`。
+同步发布版；按上方的兼容性表格选择与你 dsh 版本匹配的插件版本。
 
-**设置页（默认包含）**：上面的 manager 安装会自动带上 web 端和桌面端 UI。
-入口在「设置 → 内置插件 → 插件：MCP 管理」。如果只想隐藏页面、不停用装载器，
-在插件管理器的 bundle 所含组件开关里，仅关闭 `mcp-project-ui`（也可以用 profile
-patch 覆盖禁用该行），保持 `mcp-project` 启用。
+以前单独装过 `dsh-project-mcp-ui` 的，见
+[从单独安装的 UI 迁移](guide/settings-ui.zh.md#从单独安装的-ui-迁移)。
 
-headless profile 安装同一个 bundle，但没有浏览器页面。缺少 dsh `connection`
-服务时，UI 不注册路由；连接侧集成等待该服务，不阻塞核心装载器与
-MCP 装载。
+### MCP 管理页入口
 
-**从单独安装的 UI 迁移**：先安装 manager bundle，再从 profile 的 bundle 选择
-（`dsh.profile.bundles`）中移除 `dsh-project-mcp-ui`，保留 manager。之后可选执行
-`dsh plugin --profile web remove dsh-project-mcp-ui` 移除直接 UI 依赖（桌面端换成
-`desktop`）；manager 仍提供自己的 UI 依赖。运行新 bundle 前建议移除旧直接 UI
-依赖，或对齐到 manager 的精确版本，避免它优先于传递依赖解析。旧 UI bundle 若
-曾禁用，需在加载 manager 前用 `mcp-project-ui` 行的 `disabled: true` 覆盖保留意图。
-不承诺旧 bundle 选择或直接依赖会自动清理。详见
-[设置页迁移说明](guide/settings-ui.zh.md#从单独安装的-ui-迁移)。
+安装 manager 后，web 端和桌面端都有 MCP 管理页。下面两个入口打开同一个页面：
+
+- 主页左侧栏的「MCP 管理」
+- 设置页左侧栏的「MCP 管理」
+
+headless profile 没有页面，装载器照常工作。页面用法见
+[MCP 管理页](guide/settings-ui.zh.md)。
+
+### MCP 管理页入口设置
+
+在 **设置 → 通用 →「MCP 管理页入口」** 点「设置…」，勾选要显示的入口。两个可以
+全部关掉；这一行始终保留，随时可以重新打开。主页 →「插件」→
+`dsh-project-mcp-manager` 页面里也有这一行，两处改的是同一份设置。
+
+要去掉整个页面但保留装载器，在插件管理器里只关闭 `mcp-project-ui` 组件。
 
 ## 构建与测试
 
 ```powershell
 pnpm install
 pnpm run build     # 核心 tsc → lib/；然后 UI tsc + 浏览器 bundle → packages/ui/lib/
-pnpm test          # node 直跑 test/ 下的 .mjs（装载器、CLI 与设置页辅助函数）
+pnpm test          # 先构建，再跑装载器、CLI、页面辅助、Lazy 与隔离竞态等测试
 ```
 
 ## 工作原理
 
-- **项目发现**：在线 agent 会话的 `session.header.cwd` + dsh 进程启动目录 →
-  向上找最近的含 `.git` 的祖先目录作为项目根（无 `.git` 时退回目录本身）。
-- **装载**：项目层每个 `(项目, serverName)` 在宿主 ctx 上装载一个
-  `@deepseek-ai/dsh-mcp-client` 实例（`ctx.plugin`），注册进全局工具层，同一
-  项目内多会话共享同一连接。尚未聚焦时，项目层只给有活跃会话或进程 cwd 的项目
-  发起装载，离开后宽限 5 分钟再卸载。聚焦某个工作区之后只保留这一处，其它工作区
-  立刻卸载，避免桌面端切走后别的项目的工具还留在全局工具层。条目与文件监听保留。
-  **用户层每行只装载一个实例**（全局，与项目数无关）
-  ——详见[配置来源与分层](guide/layers.zh.md)。
-- **热重载**：chokidar 只监听已知项目根和它的 `.dsh`（depth 1）。放行的是
-  项目根、`.dsh` 和三个配置文件，其它路径一律忽略，因此不会打开 `lib/`、
-  `src/`、`build/`，Windows 上构建时可以删掉这些目录。只有**已知项目根的精确
-  配置文件**（`<projectRoot>/.dsh/mcp.yml`、`<projectRoot>/.dsh/mcp.json` 与
-  `<projectRoot>/.mcp.json`）的改动经 150ms 防抖触发全量对账：新增行装载、
-  删除行卸载、配置变化重装。另有独立 watcher 以
-  **精确文件路径**监听用户层：`~/.dsh/mcp.yml`、`~/.dsh/mcp.json`、
-  `~/.dsh/profiles/<当前 profile>/mcp.yml` 与 `mcp.json`，以及 `$DSH_HOME/dsh-mcp.json`
-  （对方插件的全局存储；只监听以便创建时能立刻诊断，从不装载）。chokidar v5
-  对被监听的缺失文件能在其创建时补发事件，前提是父目录已存在——不监听家目录
-  整体。
-- **profile 名解析**：从 loader 根 include 的 `config.path`
-  （`~/.dsh/profiles/<name>/cordis.yml`）或 `ctx.baseUrl` 推导，可用
-  `DSH_MCP_PROFILE=<name>` 覆盖；解析不出时不读 profile 层（其余层照常）。
-- **生效名**：原始 `serverName` 在整个目录（宿主全局行 + 全部项目行）中唯一时
-  保持原名；冲突时**项目行**改为 `p<sha256(项目根)前6位>_<原名>`（截断 32 字符，
-  确定性、与装载顺序无关），避免 `dsh-mcp-client` 按进程根的 serverName
-  预留冲突。全局行（profile patch 行与用户层行）参与占用判定但不改名。模型可见
-  的工具名由生效服务器名与 MCP 工具自身的名字拼成 `mcp__<生效名>__<工具名>`，
-  与文件里写的 `serverName` 可能不同。
-- **会话可见性**：agent 创建时按其会话 cwd 解析项目，对该 agent 应用
-  `tools.restrict({ deny })`，deny 掉除本会话项目外的全部项目服务器，以及本项目
-  自身行压制过的全局服务器；会话无 cwd 时回退 owner 项目（子代理），再回退 dsh
-  进程 cwd 所在项目。会话销毁时释放。
+装载器从会话的 `session.header.cwd` 向上找最近的 `.git` 祖先，作为该会话的
+项目。每个项目服务器经 `@deepseek-ai/dsh-mcp-client` 装载一次，再用
+`tools.restrict({ deny })` 让会话只看到本项目的服务器。用户层每行在宿主上只装载
+一次。配置文件改动经 150ms 防抖热重载。详见[工作原理](guide/how-it-works.zh.md)。
 
-## 查询面
-
-其它插件和配套 UI 从 `ctx.projectMcp`（`snapshot`、`serverView`、`globalState`、
-`reload`）读装载状态。查询看到的是上一轮对账的内存，不读盘。对账成功结束时 emit
-`projectMcp/updated`，无载荷。监听方再调 `snapshot()` 自己 diff。核心装载器不打开
-浏览器 SSE，这条通道由 bundle 内的 UI 负责。同一服务还提供设置页用的写方法
-（`addServer`、`setServerEnabled`、`removeServer`、`setToolEnabled`），它们只写受管
-`mcp.yml`。
-
-这个面——方法、事件，以及从包入口再导出的视图类型（`ProjectFileState`、
-`McpServerRuntimeView`、`McpServerView`、`McpRowSource`，以及这些视图点名的类型）
-——对配套 UI 按语义化版本承诺。manager 依赖 `dsh-project-mcp-ui` 的**同一精确
-版本**，UI 对 `dsh-project-mcp-manager` 的 peer dependency 也锁到该精确版本
-（发布后的两份契约都不要写 `^` 或 `~`）。两个包须同步升版、同步发布；用户只需
-安装 manager。详见[查询面](guide/service.zh.md)。
+其它插件和配套 UI 从 `ctx.projectMcp` 读装载状态，见[查询面](guide/service.zh.md)。
 
 ## 安全边界
 
@@ -227,23 +180,64 @@ pnpm test          # node 直跑 test/ 下的 .mjs（装载器、CLI 与设置�
 其他服务器。`~/.claude.json` 这类 Claude 用户态单体文件（混存凭据与项目历史）
 自 v0.4.0 起**完全不再读取**。
 
-设置页写的是同一批受管文件，在页面上添加本地命令服务器，宿主就会 spawn 那条
+项目层装载可按工作区加门：设置插件配置 `projectTrust: allowlist`（或环境变量
+`DSH_MCP_PROJECT_TRUST=allowlist`）后，插件在信任该工作区之前不会读取它的
+`.dsh/mcp.yml`、`.dsh/mcp.json` 与 `.mcp.json`（信任方式：`dsh-mcp trust`，
+或 MCP 管理页上的提示条；同一页也可以取消信任）。缺省 `inherit` 保持「发现即装载」，现有安装与 CI 不受
+影响。细节见[workspace 信任门](guide/trust.zh.md)。
+
+MCP 管理页写的是同一批受管文件，在页面上添加本地命令服务器，宿主就会 spawn 那条
 命令。页面路由（`/api/project-mcp/*`）挂在 dsh connection 上：能用这个 dsh web
 GUI 的人，就能通过它添加并启动服务器。
 
 ## 与同类插件共存
 
-本插件与 `@wingsky-1/dsh-mcp-manager` 都做按项目自带 MCP，但**文件格式互不兼容**：
+`@wingsky-1/dsh-mcp-manager` 也读 `<projectRoot>/.dsh/mcp.json`，但格式不同，
+两个插件还可能把同一台服务器各启动一次。建议同一项目只启用一个，或让本插件只用
+`.dsh/mcp.yml`。详见
+[与 `@wingsky-1/dsh-mcp-manager` 共存](guide/layers.zh.md#与-wingsky-1dsh-mcp-manager-共存)。
 
-1. **项目文件格式互不兼容。** 本插件读 `<projectRoot>/.dsh/mcp.json` 里的
-   `{ mcpServers: { … } }`；对方在同一路径存 `{ version, servers: [] }`。缺
-   `mcpServers` 在本插件是合法空层，对方格式会表现为「我配了但没生效」。装载器
-   现在会写一条诊断，指认该格式并建议改用 `mcpServers` 或 `.dsh/mcp.yml`。
-   全局 `~/.dsh/dsh-mcp.json` 同样提示；若该文件已经是本插件的 `mcpServers`
-   方言，诊断会建议把对象搬到 `mcp.json`——仍不会从对方文件名装载。
-2. **同名服务器会被两个插件各启动一次**，stdio 可能互相抢端口或独占资源。
-3. **建议同一项目只启用一个**，或让两者分居 `mcp.yml`（本插件）与
-   `.dsh/mcp.json`（对方）。
+## 文档
 
-`globalNames()` 只读官方 loader patch 行，看不到对方运行时注册的工具，因此
-「改名避让」不会覆盖对方实例。
+功能说明已拆分到 `docs/`，中英双版并存：
+
+- [配置格式](guide/format.zh.md)——原生 YAML 受管块、JSON 方言、与
+  cordis 方言的差异。
+- [MCP 管理页](guide/settings-ui.zh.md)——使用默认包含的 UI、看懂服务器列表、添加服务器
+  （含从剪贴板填入）、开关、删除与管理工具，以及抬头里的 MCP / 结果上下文标签。
+- [配置来源与分层](guide/layers.zh.md)——七层来源模型、影子优先序、
+  全局装载 vs 项目装载，以及只读的遗留 Claude Code 层。
+- [`${VAR}` 展开](guide/env-expansion.zh.md)——装载时插值与对应诊断。
+- [workspace 信任门](guide/trust.zh.md)——可选的 `projectTrust: allowlist` 门、
+  `mcp-trust.json` 存储，以及 CLI/UI 的信任命令。
+- [DSH 0.3/0.4 官方覆盖与迁移](guide/migration.zh.md)——与官方 `dsh-mcp-manager` /
+  `toolLoading: on-demand` 的能力对照及升级步骤。
+- [CLI `dsh-mcp`](guide/cli.zh.md)——作用域、写入格式与独占契约。
+- [工作原理](guide/how-it-works.zh.md)——项目发现、装载、热重载、生效名、会话可见性与
+  上下文占用。
+- [查询面](guide/service.zh.md)——`ctx.projectMcp`、`contextCost` / `resultCost`、
+  `projectMcp/updated` 事件、包入口导出的视图类型，以及对配套 UI 的语义化版本承诺。
+
+设计、发布、代码审查与测试记录：[记录索引](records.zh.md)。
+
+## 参与贡献
+
+PR 请提交到 `dev` 分支。环境搭建、自查清单与提交约定见
+[贡献指南](../CONTRIBUTING.zh.md)。
+
+## 致谢
+
+感谢为本项目贡献代码的开发者：
+
+- [@yangjh0127](https://github.com/yangjh0127)：逐服务器的 Lazy 按需加载模式，
+  以及 MCP 管理页中的加载模式切换
+  （[#30](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/30)）。
+- [@yangjh0127](https://github.com/yangjh0127)：切换会话时保持工作区 MCP 常驻挂载，
+  工具、服务器说明与资源按会话隔离，Lazy 按会话独立激活
+  （[#32](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/32)）。
+- [@m0nstrum](https://github.com/m0nstrum)：可选的按 workspace 信任门、
+  `dsh-mcp trust` / `untrust` / `trusted`、工作区级未信任诊断与管理页信任操作
+  （[#36](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/36)）。
+- [@m0nstrum](https://github.com/m0nstrum)：DSH 0.3 兼容适配
+  （`McpClientHost`、`tools.getAll()` 工具面观测与移除已退役的内置插件标签页）
+  （[#38](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/38)）。

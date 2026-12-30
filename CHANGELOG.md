@@ -7,6 +7,541 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-29
+
+Versioned together with `dsh-project-mcp-ui` 0.15.0. Adapts the plugin to the
+DSH **0.4** line and then converges on the official 0.4 APIs
+([#41](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/41)). The
+`projectMcp` service surface, configuration format, project trust checks and
+session isolation are unchanged, and so is the MCP Manager page's layout; its
+context-cost tags now follow the session selected in that browser (see Fixed).
+Existing MCP configuration files need no conversion.
+
+### Changed
+
+- Adapted the plugin to the DSH **0.4** line (`engines.dsh: "^0.4.0-rc.1"`,
+  locked against `0.4.0-rc.1` / Cordis `~4.3.0` / Schemastery `~3.21.0`).
+  `@deepseek-ai/dsh-mcp-client` and `@deepseek-ai/dsh-native-command` move to
+  `^0.4.0-rc.1`, the exact `@deepseek-ai/dsh-subprocess` peer to `0.4.0-rc.1`,
+  and `@modelcontextprotocol/client` stays at `2.2.0`. Between `0.3.0-rc.5`
+  and `0.4.0-rc.1` the official client's public API, the host event surface,
+  `tools.restrict()`, the token-meter heuristic and the Client slots this
+  plugin uses are unchanged, and the Cordis 4.3 listener-option and
+  associated-service-key breaks do not touch this plugin. The 0.3 line stays
+  served by the `support/0.3` branch (v0.14.x).
+- Documented that project discovery deliberately follows the host's own `.dsh/`
+  lookup: one chain from the session's cwd to the nearest `.git` root. A DSH
+  0.4 workspace may own several directories; the other directories receive
+  `workspace-write` grants and a model-context line from the host, but their
+  `.dsh/` — including `.dsh/mcp.yml` / `.dsh/mcp.json` — is not read, exactly
+  as the host treats `.dsh/skills` and `AGENTS.md`. No loader behavior changed.
+- CI compatibility check now guards the 0.4 line
+  (`.github/scripts/check-dsh-compat.mjs 0.4`); the DSH contract test is
+  `test/test-dsh-0.4-contract.mjs`.
+- Corrected the documented behavior of `tools.restrict({ deny })`: the host
+  validates unknown names only in `allow`; `deny` accepts any name and silently
+  ignores names that are not registered, so expanding server names to
+  registered tool names remains necessary and the fail-closed fallback is
+  driven by real throws (unscoped context, empty filter, `run_code`).
+  Documentation and comments only.
+- Mounting goes through the official `McpClientHost` API instead of
+  plugin-side mirrors. `toOfficialConfig()` returns the official `ConfigInput`
+  with only the fields this plugin supports; `McpClientHost.validate()` fills
+  the runtime defaults (`closeTimeoutMs`, `expandTemplates`, `toolLoading`,
+  `catalogDescriptionMaxLength`) before `mount()`. A row the official
+  validator rejects is skipped as `config-invalid` with a generic
+  `MCP 客户端配置校验失败：<effectiveName>` diagnostic — transport fields are
+  already expanded at that point, so the validator's own text is not echoed.
+  `ProjectServerState.instance` / `status` are typed as the official
+  `McpServerInstance` / `McpConnectionStatusHandle`.
+- Tool observation reads `tools.getAll()` only; the DSH 0.2 `tools.schemas()`
+  fallback is removed (`readToolDefinitions()` and `observeToolFace()` in
+  `src/status.ts`, which also owns `CODE_MODE_TOOL_NAME` / `isCodeModeTools()`).
+- `resultCost()` calls `@deepseek-ai/dsh-token-meter/estimate`
+  (`estimateMessage`, `estimateContent`, `ROLE_OVERHEAD`) directly instead of
+  hand-mirroring its heuristic; `@deepseek-ai/dsh-token-meter@0.4.0-rc.1` is a
+  new exact runtime dependency (added to `minimumReleaseAgeExclude`). Non-standard
+  messages still degrade to the tolerant per-block price; tool-definition
+  pricing is unchanged.
+- Tests follow the refactor: the lazy naming parity test passes the official
+  `Config` so `closeTimeoutMs` is filled; registry/UI tests assert the
+  per-session signatures and the `?sessionId=` wiring. Details in the
+  [DSH 0.4 adaptation record](docs/design/adaptation-dsh-0.4.0-rc.1.md)
+  (post-adaptation refactor section).
+
+### Fixed
+
+- The MCP page's `MCP` / `Results` context-cost tags now follow the session
+  selected in that browser's main view instead of a host-side guess. The UI
+  reads it through the DSH 0.4 global `useSessions` view
+  (`retainedBy.mainView`) and passes it as `?sessionId=` on the state route;
+  switching sessions only re-reads state and keeps the event stream and form
+  drafts. The registry drops the cold-start focus alignment that read
+  `sessions.list().current` (DSH 0.4 has no host-side "selected" session — the
+  selection belongs to each browser), keys the definition/result occupancy
+  signatures per session so several browsers can watch different sessions, and
+  `contextCost(sessionId)` / `resultCost(sessionId)` with an explicit id that
+  is not online return zero values instead of falling back to another session.
+  The active workspace, trust state and write targets stay host-determined.
+  Guides updated (`how-it-works`, `service`, `settings-ui`).
+
+## [0.14.1] - 2026-12-23
+
+Versioned together with `dsh-project-mcp-ui` 0.14.1. Code quality, CI supply-chain
+hardening, and regex performance maintenance release with no behavioral or API
+changes from `0.14.0`.
+
+### Fixed
+
+- Pinned GitHub Actions in `.github/workflows/dsh-compat.yml` (`actions/checkout`,
+  `pnpm/action-setup`, `actions/setup-node`) to full 40-character commit SHAs.
+- Replaced non-anchored regular expressions with linear-time parsing in
+  `.github/scripts/check-dsh-compat.mjs` and `src/mcp-file.ts` (`trimEnd()`).
+
+### Changed
+
+- Reduced cognitive complexity across `src/cli.ts`, `src/context-cost.ts`, and
+  `src/host-names.ts` by extracting focused helpers; simplified `src/mcp-file.ts`
+  and `src/model.ts`.
+- Cleaned up UI host/client and test code quality alerts (`Set.has`, `Readonly`
+  props, `.at(-1)`, `TypeError`, `String.raw`, `replaceAll`, and explicit
+  isolated `McpClientHost` identity assertion in `test/test-registry-context.mjs`).
+
+## [0.14.0] - 2026-12-23
+
+### Changed
+
+- Adapted the plugin to the DSH **0.3** line (`engines.dsh: "^0.3.0-rc.1"`,
+  locked against `0.3.0-rc.4` / Cordis `~4.2.1` / Schemastery `~3.20.1` /
+  React 19) without changing the `projectMcp` service surface, project trust
+  checks, session isolation, or configuration format. Server instances mount
+  through an isolated `McpClientHost` below the plugin's tracked tool context
+  instead of `ctx.plugin(mcp-client, …)` or colliding with Desktop's root
+  `mcpClientHost`, and tool inspection reads `tools.getAll()` with a
+  `tools.schemas()` fallback. Contributed by
+  [@m0nstrum](https://github.com/m0nstrum) in
+  [#38](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/38) and
+  refined for PTC/root isolation, official `mcpManager` name reservation, and
+  `0.3.0-rc.4`.
+- Tracked `tools.register` calls from plugin-mounted Eager/Lazy servers in an
+  isolated `mountContext`, preserving cross-workspace `tools.restrict({ deny })`,
+  per-tool toggles, and budget checks even when the active 0.3 tool root is PTC
+  (`run_code` only) or unloaded.
+- Health and budget inspection treat an unloaded 0.3 tool root and a
+  PTC-only program-entry view as **unobservable**, not as zero MCP tools, so a
+  working Eager server is not remounted or hidden just because its root cannot
+  list registrations. When available, the connection status handle's
+  root-independent `toolCount` drives health and displayed counts; budget bytes
+  are skipped for unobservable roots.
+- Reserved server names held by the official `@deepseek-ai/dsh-mcp-manager`
+  (`ctx.mcpManager.list()`) alongside static Cordis patches, reconciling when
+  `mcp-manager/status` changes the reserved set.
+- Tightened subagent project resolution to walk `parentSession` only for
+  `origin === "subagent"` sessions, denying project tools on broken chains or
+  cycles instead of falling back to the host process cwd; detected PTC roots
+  from scoped `tools.getAll()` before the first model request.
+- The MCP Manager page now has two entries: the main sidebar and the Settings
+  sidebar. The removed `settings.plugins.tab` slot and the
+  `@deepseek-ai/dsh-client-ui-settings-plugins` package are no longer used. The
+  General row keeps its `sidebar` and `settingsSection` switches.
+- Migrated the UI client bundle to `<package>/client` imports, React 19 types,
+  and renderer-managed `meta().stylesheets` instead of inserting a manual
+  `<style>` tag.
+
+### Added
+
+- Opt-in workspace trust gate for the project layer. With
+  `projectTrust: "allowlist"` (plugin config) or `DSH_MCP_PROJECT_TRUST=allowlist`,
+  the plugin does not read `<workspace>/.dsh/mcp.yml`, `.dsh/mcp.json`, or
+  `.mcp.json` until that workspace is trusted. Project files are executable code
+  carriers, so this keeps a freshly cloned repository from spawning commands as
+  soon as dsh discovers it. The default stays `inherit` (mount everywhere), so
+  existing installations and CI jobs are unaffected.
+  Contributed by [@m0nstrum](https://github.com/m0nstrum) in
+  [#36](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/36).
+- `dsh-mcp trust [dir]`, `dsh-mcp untrust [dir]`, and `dsh-mcp trusted` manage
+  the `$DSH_HOME/mcp-trust.json` store; `dsh-mcp status` reports it. The MCP
+  Manager shows a notice with a **Trust workspace** button for an untrusted
+  current workspace, and adding a server for that workspace trusts it.
+- `projectMcp.trustState()` and `projectMcp.setProjectTrusted()`; the UI state
+  route carries a `trust` object and gains `/api/project-mcp/trust`.
+- An untrusted workspace that still has project-layer config files now leaves a
+  workspace-level diagnostic (`summary.untrusted` and one `untrusted` event)
+  without reading those files. `dsh-mcp status` prints the block. A workspace
+  with no such files still leaves no diagnostic. The MCP Manager can also
+  revoke that trust.
+
+### Fixed
+
+- Trusting a workspace, or starting again in `inherit`, clears a leftover
+  `summary.untrusted` when the workspace has no rows to keep. A parse error
+  is rewritten as a normal summary, so `dsh-mcp status` stops printing the
+  block. `stat` errors other than a missing file no longer look like "no
+  config" and delete that diagnostic.
+- Updates to `mcp-trust.json` read and modify the file inside the lock. A
+  failed read is rejected instead of replacing the table from memory.
+- Adding a server trusts the workspace only after the draft is valid and the
+  managed row is written.
+- `dsh-mcp status` reports `DSH_MCP_PROJECT_TRUST` when it is set. `dsh-mcp
+  untrust` writes the workspace diagnostic itself, and does not claim success
+  for a root that was not in the store.
+
+## [0.13.0] - 2026-11-12
+
+Versioned together with `dsh-project-mcp-ui` 0.13.0. This source version and
+Git tag do not imply that either package has been published to npm.
+
+Host alignment is unchanged (dsh **0.2.2-rc.1** and later `0.2` releases).
+The config format gains an optional per-row `mode`; the `projectMcp` service
+gains `setLoadingMode`, `contextCost` and `resultCost`; the package entry
+exports the context-cost estimators and their view types; the UI state route
+gains fields. Existing config files, CLI commands and service methods stay
+compatible. The main runtime behavior change: discovered workspaces now stay
+mounted instead of unmounting after their last session (see Changed / Removed).
+
+### Added
+
+- Per-server Lazy mode. The MCP Manager and project config support opt-in
+  discovery and invocation through three session-scoped proxies.
+  Contributed by [@yangjh0127](https://github.com/yangjh0127) in
+  [#30](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/30).
+- `projectMcp.setLoadingMode` and optional `mode` fields on drafts/views. The
+  JSON dialect reads a top-level `mode` per entry, and `dsh-mcp import` keeps it.
+  These are additive API changes, shipped as a synchronized manager/UI minor
+  release.
+- Lazy lifecycle, two-project authorization, official naming parity and dependency
+  compatibility regression tests. See the [Gate 1 review](docs/code-review/pr30-lazy-gate1.zh.md).
+- **Session-level MCP context cost.** `projectMcp.contextCost(sessionId?)` reads
+  the tool schemas a session actually exposes (after `tools.restrict` and the
+  row `tools.allow` / `tools.deny` filters) and prices every
+  `mcp__<effective>__<tool>` entry with the same
+  `ceil(characters / 4) + 4` heuristic `dsh-token-meter` uses. It is an estimate
+  — no provider count, and server `instructions` are not included — grouped per
+  server and tagged `ok` / `warn` (5,000) / `alert` (10,000). The registry
+  re-emits `projectMcp/updated` when the figure changes after a `request/header`
+  or `request/context` event, so the UI never polls.
+  ([#33](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/33))
+- **Context-cost tag in the workspace header.** The MCP page shows a compact
+  `MCP 3.4k` tag: neutral below 5,000, the reminder colour from 5,000, and the
+  warning colour plus a warning icon from 10,000. The detail (estimate basis,
+  share of the context window, largest servers, threshold hint) sits in a
+  click-to-open bubble, so the header stays quiet. Colour is never the only
+  signal: the number is always visible and the tag carries an `aria-label`.
+  The tag is hidden when there is no session or no MCP tool.
+  ([#33](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/33))
+- **Tool-result context cost and a second header tag.** `projectMcp.resultCost(sessionId?)`
+  reads the session's current `deriveMessages()` and prices every retained
+  `tool/result` message whose originating call is an MCP tool, using the same
+  per-message heuristic `dsh-token-meter` uses. Eager results are grouped by
+  server; Lazy results by the `server` argument of `mcp_call` / `mcp_describe`
+  (or a targeted `mcp_search`), with a cross-server search under
+  `[lazy proxies]`. The workspace header shows `Results 1.2k` next to
+  `MCP 3.4k`; its bubble gives the window share, the combined definitions +
+  results total, and the largest result groups. Results pruned or compacted
+  away are not counted. The registry re-emits `projectMcp/updated` after a
+  `tool/result` or compaction event when the figure changes.
+  ([#33](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/33))
+- Bilingual contributor guides `CONTRIBUTING.md` / `CONTRIBUTING.zh.md` (PR
+  rules, build and test commands, documentation sync requirements), linked from
+  the "Contributing" section of both READMEs.
+
+### Changed
+
+- **Discovered workspaces stay mounted.** MCP servers of every discovered
+  workspace with configuration now stay mounted for the plugin's lifetime when
+  users switch sessions. Each session sees its own workspace's servers plus the
+  global ones (tools, server instructions and resources), isolated by
+  `tools.restrict({ deny })`. Focus only drives what the management page shows
+  and where it writes. Contributed by [@yangjh0127](https://github.com/yangjh0127)
+  in [#32](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/32).
+- The test suite is reorganized by domain: `test-registry.mjs` is split into
+  `test-registry-{pure,layers,core,service,lazy,context}.mjs` with a shared fake
+  host in `test/helpers/registry-harness.mjs`; `test-bundle.mjs` and
+  `test-lazy-dependencies.mjs` merge into `test-package-contract.mjs`;
+  `test-ui-paste.mjs` becomes `test-ui-add-server.mjs`. New suites:
+  `test-context-cost.mjs`, `test-isolation-race.mjs`, `test-lazy-lifecycle.mjs`,
+  `test-lazy-naming.mjs`.
+  ([#34](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/34))
+
+### Removed
+
+- On-demand workspace mounting and the 5-minute unmount grace after a
+  workspace's last session ends (internal `UNMOUNT_GRACE_MS` and the
+  `unmountGraceMs` provider option; neither was exported from the package
+  entry). Diagnostics no longer produce the `idle` skip reason or
+  `summary.idle`; older diagnostic files that contain them still parse, and
+  `dsh-mcp status` still reads them.
+  ([#32](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/32))
+- `dsh-project-mcp-ui`'s package-level `test` script, which pointed at the
+  deleted `test/panel-helpers.mjs`. UI tests run from the root `pnpm test`.
+
+### Fixed
+
+- **Context cost follows the active session.** Without an explicit `sessionId`,
+  `contextCost()` / `resultCost()` now prefer the host's currently selected
+  session, then the session of the latest top-level user turn, instead of the
+  last-enumerated agent in the focused workspace. Switching sessions within one
+  workspace re-emits `projectMcp/updated`; subagent turns and compaction surface
+  replacements never take the figure over, and disposing the active session
+  clears it. ([#33](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/33))
+- **Code mode (PTC) reports "cannot estimate" instead of a wrong number.** When
+  the session's latest request ran through the code-mode executor (the reserved
+  `run_code` tool in the request-header tool list), both metrics return
+  `unsupported: "code-mode"` with zeroed numeric fields: definitions are rendered
+  into the system prompt's `tools:sdk` text and MCP calls nest inside `run_code`,
+  so neither the tool-schema basis nor per-server result attribution applies. The
+  workspace header merges its two tags into one neutral `MCP n/a` with an
+  explanatory bubble. Detection reads only the public session request header;
+  switching back to the native executor restores the estimate.
+  ([#33](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/33))
+- **Lazy proxy context cost.** The visible `mcp_search`, `mcp_describe`, and
+  `mcp_call` definitions now count in the MCP total once as a shared proxy group,
+  not once per Lazy server. Lazy-only sessions keep the header tag; the breakdown
+  labels the group “Lazy proxies (shared)”. No discovery or connection is started
+  to calculate it. Hidden/deferred proxies and remote catalogs are not counted.
+  ([#33](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/33))
+- A new session whose first tool restriction cannot be applied now fails
+  closed: all registered MCP tools are temporarily denied until the next
+  successful sweep, instead of leaving the session able to see every
+  workspace's tools. While the fallback is active, the session's prompt
+  carries an MCP protection notice (cause summary and recovery path, without
+  raw error text), off-chain backoff retries restore precise visibility
+  automatically even if reconciliation is stuck, and the event is logged to
+  the global diagnostics. Covered by the isolation race suite (T1–T6).
+  ([#32](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/32))
+- Creating a session applies tool isolation immediately and waits up to 20
+  seconds for its visible Eager servers to finish mounting, so the first model
+  request sees them; sessions restored at startup skip the wait. Newly
+  discovered workspace collisions preserve existing Eager connections.
+  Contributed by [@yangjh0127](https://github.com/yangjh0127) in
+  [#32](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/32).
+- Lazy connections activate independently on each session's first search and
+  stay open across idle periods and workspace switches. Contributed by
+  [@yangjh0127](https://github.com/yangjh0127) in
+  [#32](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/32).
+- Lazy cancellation now releases the final waiter's pending connection without
+  cancelling other callers. Generation shutdown is serialized with reconnects,
+  including SDK stdio negotiation, idle close, mode changes and repeated disposal.
+  ([#30](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/30))
+- Discovery has a separate 30-second timeout, and MCP client metadata uses the
+  package version instead of a stale literal.
+  ([#30](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/30))
+- Invalid disabled placeholders cannot be turned into incomplete mode-only rows;
+  Lazy standby rows are not counted as running in the workspace header.
+  ([#30](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/30))
+- The leftover idle workspace tag and its hint are removed from the management
+  page, and the enabled-but-not-started status now reads "waiting to load".
+  ([#32](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/32))
+
+### Architecture
+
+- Keep explicit SDK `@modelcontextprotocol/client@2.2.0` and environment-scrubbing
+  `@deepseek-ai/dsh-subprocess@0.2.2-rc.1` dependencies for the Lazy path. The
+  alternatives, naming-policy coupling and host-policy limitations are recorded
+  in the [design decision](docs/design/lazy-mcp.md). Dependency upgrades must pass
+  the compatibility and official public-bridge naming tests.
+
+## [0.12.0] - 2026-11-10
+
+Versioned together with `dsh-project-mcp-ui` 0.12.0. This source version and
+Git tag do not imply that either package has been published to npm.
+
+Host alignment is unchanged (dsh **0.2.2-rc.1** and later `0.2` releases).
+No loader, service method, CLI, or config-file behavior changed; the UI state
+route only gains fields.
+
+### Added
+
+- **Settings sidebar entry.** `dsh-project-mcp-ui` now also registers
+  `settings.section` and `settings.section.icon` under the same `project-mcp`
+  id, rendering the existing `McpPanel` with no extra shell. Settings now has
+  three ways into the page: the main sidebar row and page, this settings
+  section, and the restored plugins tab.
+- **Per-entry visibility.** The `mcp-project-ui` host entry exports a
+  `Config` schema with `sidebar`, `settingsSection`, and `settingsTab`
+  booleans (all default `true`, all marked `.volatile()` so the host settings
+  form serves them without a plugin remount). A **Settings → General** row
+  (`settings.general.item`, id `mcp-entries`, order 12) opens a small dialog
+  with one checkbox per entry; changes are drafted locally and written as one
+  `configForms.mutate` on **Done**, and **Cancel** discards them. All three can
+  be switched off because the General row is not one of them. Read-only pages
+  keep the checkboxes disabled with a note. The same row is also contributed to
+  the plugin manager's page for the bundle (`plugins.bundle.config`, keyed by
+  `dsh-project-mcp-manager`); both places edit one shared form.
+- **Localised README in the plugin manager.** `locale/zh.json` declares
+  `meta.detail: docs/README.zh.md` and `locale/en.json` declares
+  `meta.detail: README.md`. The plugin manager picks the file by display
+  language (`zh-CN` → `zh` → `en`), so a Chinese UI reads the Chinese README
+  and every other language falls back to English. Both locale files and both
+  READMEs are packed.
+- **Current workspace header.** The panel starts with a **Current workspace**
+  block: workspace name, full path, `N servers · M running · K waiting for a
+  session · J disabled` (non-zero parts only), and the scope note. Multiple
+  workspaces without a focus show **Current workspace not determined** instead
+  of guessing. `McpUiState.activeProject` and `activeProjectKey` carry the same
+  workspace the Add MCP dialog writes to; no service method contract changed.
+- **Workspace group markers.** The active workspace group moves to the top and
+  gets a **Current** tag; other groups whose rows are waiting for a session get
+  an **Idle** tag and "Loads when you switch to this workspace." A more
+  specific skip reason never adds the Idle tag.
+- **Back button.** The main sidebar page's title row has **Back to current
+  workspace** (`ctx.layout.selectPanel(null)`). It returns to the conversation
+  surface without changing the current session and appears only on that entry.
+
+### Changed
+
+- The browser half injects `layout` and `configForms` in addition to `slots`
+  and `locale`. Deployments without the settings domain keep the UI plugin
+  inactive, the same way a missing settings slot package already behaved.
+- Entry registrations are installed and released through disposable
+  controllers. Closing the main entry first leaves the `main` panel (if it is
+  showing the page), then releases the sidebar row and page together; the
+  settings section releases its nav row and glyph together.
+- The UI package declares `@deepseek-ai/schemastery` for the new host `Config`.
+
+### Fixed
+
+- **Workspace names avoid quadratic regex backtracking.** Display-name parsing
+  now scans trailing separators and locates the last path separator directly,
+  preserving existing names and root-path display while handling long separator
+  runs in linear time.
+- **Entry settings no longer overwrite concurrent edits.** The visibility
+  dialog (Settings → General and the plugin manager page) now keeps the
+  `revision` it read when it opened and passes it through to
+  `configForms.mutate` as the write fence; the wiring layer no longer swaps in
+  the latest revision. Only the fields the user toggled in that dialog are
+  submitted, so a stale draft cannot revert a checkbox changed in another
+  window. When the Host refuses the write, the draft is kept, the reloaded
+  revision becomes the next fence, and the dialog says that confirming again
+  writes only the fields the user changed.
+- **Workspace identity follows the host platform.** `McpUiState` now carries
+  `activeProjectKey` and every server row carries `projectKey`; both are
+  computed by the core `projectKeyOf()` (case-insensitive on Windows only). The
+  browser no longer lowercases paths or rewrites separators, so two
+  case-different POSIX workspaces stay separate in the current-workspace counts,
+  group markers, and group ordering. The package entry now also exports
+  `projectKeyOf`.
+- **Global rows no longer count as the current workspace.** `workspaceCounts()`
+  filters on `layer === "project"` instead of comparing `projectRoot` alone, so
+  user/profile rows (whose `projectRoot` is the config directory) are excluded
+  even when `DSH_HOME` or a profile directory happens to be the workspace root.
+
+## [0.11.1] - 2026-11-08
+
+Versioned together with `dsh-project-mcp-ui` 0.11.1. This source version and
+Git tag do not imply that either package has been published to npm.
+
+Host alignment is unchanged (dsh **0.2.2-rc.1** and later `0.2` releases).
+No loader, service, CLI, API route, or config-file behavior changed.
+
+### Fixed
+
+- **The settings entry is back.** 0.11.0 removed
+  **Settings → Built-in plugins → Plugin: MCP Manager** and left the left sidebar
+  row as the only way in. That broke documented paths and left the page
+  unreachable while the sidebar is collapsed to the rail, hidden on macOS, or
+  opened as a drawer on narrow layouts. 0.11.1 restores the `settings.plugins.tab`
+  registration, so both entries exist again and open the same panel.
+- The browser bundle once again declares `@deepseek-ai/dsh-client-ui-settings`
+  and `@deepseek-ai/dsh-client-ui-settings-plugins` in `dsh.client.inject`, so the
+  slot package loads before the tab registers.
+
+### Changed
+
+- The one-release deprecation notices are not coming back: the two entries are
+  now a supported, permanent arrangement. The sidebar page shows only its title;
+  the settings tab renders `McpPanel` directly. Removed keys: `entryNoticeNew` and
+  `entryNoticeOld`, plus the `McpSettingsTab` shell and the `.dsh-mcp-notice`
+  style.
+
+## [0.11.0] - 2026-11-06
+
+Versioned together with `dsh-project-mcp-ui` 0.11.0. This source version and
+Git tag do not imply that either package has been published to npm.
+
+Host alignment for dsh **0.2.2-rc.1**. v0.10.0 remains the release for
+0.2.1-rc.2 through rc.5; v0.8.2 remains the release for the dsh `0.2.0` line;
+v0.6.0 remains the release for dsh 0.1.5. No loader, service, CLI, API route, or
+config-file behavior changed.
+
+### Removed
+
+- **The settings tab is gone.** `settings.plugins.tab`, the `Plugin: MCP Manager`
+  label, the one-release migration notice on both entries, and the
+  `.dsh-mcp-entry` / `.dsh-mcp-notice` styles were deleted. The left sidebar
+  **MCP Manager** row is now the only UI entry.
+- The browser bundle no longer waits for `@deepseek-ai/dsh-client-ui-settings`
+  or `@deepseek-ai/dsh-client-ui-settings-plugins` in `dsh.client.inject`, and
+  those packages left the client devDependencies and the esbuild externals.
+
+### Changed
+
+- **Dependency floors are `^0.2.2-rc.1`.** `@deepseek-ai/dsh-mcp-client`, the UI
+  runtime dependency `@deepseek-ai/dsh-native-command`, the client
+  devDependencies, and both `engines.dsh` fields move to rc.1. cordis moves from
+  `^4.0.5` to `^4.1.0` (dsh 0.2.2 ships cordis 4.1.0, loader 1.1.0, include
+  1.1.0, timer 1.2.0, schemastery 3.19.0).
+- `pnpm-workspace.yaml`'s `minimumReleaseAgeExclude` lists the 0.2.2-rc.1
+  packages plus cordis 4.1.0 and its plugins, so the release-age policy cannot
+  silently resolve back to the 0.2.1 tuple.
+
+### Compatibility notes
+
+- The mcp-client `Config` schema is byte-identical between 0.2.1-rc.5 and
+  0.2.2-rc.1: `stdio` | `streamable-http`, reconnect cap `2147483647`, MCP SDK
+  2.2.0, same exports. Nothing in the loader needed to change.
+- `tools.restrict()` and `tools.schemas()` keep their signatures; the
+  `tools.resolve/executable` and prompt-assembly migrations in the 0.2.2 notes
+  target plugins that register tools directly, which this plugin does not.
+- `agent/created` still carries `{ agent, source, signal? }`, `session.header.cwd`
+  is still the session's original project, and `connection.fetch.register` keeps
+  `{ path, methods, requestBody, fetch }`.
+- cordis 4.1.0 still accepts `ctx.effect(execute, label)` and
+  `ctx.plugin(plugin, config)`. Loader 1.1.0 entries expose `options.config`
+  without a top-level `config` accessor; `globalNames()` and `activeProfile()`
+  already fall back to `entry.options.config`, so they keep working unchanged.
+
+See [dsh 0.2.2-rc.1 adaptation record](docs/design/adaptation-dsh-0.2.2-rc.1.md).
+
+## [0.10.0] - 2026-11-04
+
+Versioned together with `dsh-project-mcp-ui` 0.10.0. This source version and
+Git tag do not imply that either package has been published to npm.
+
+Host alignment for dsh **0.2.1-rc.5**. v0.9.0 remains the release for
+0.2.1-rc.2 through rc.4; v0.8.2 remains the release for the dsh `0.2.0` line;
+v0.6.0 remains the release for dsh 0.1.5. No loader, service, CLI, API route, or
+config-file behavior changed.
+
+### Added
+
+- **Left sidebar entry.** The UI package now registers `sidebar.panellist`
+  (icon row) and the matching `main` page under one id, `project-mcp`, so MCP
+  management opens from the left sidebar beside the shipped Plugins and task
+  panels. `order` is 10, right after Plugins.
+- **Migration notice in both entries.** The sidebar page says the settings tab
+  is temporary; the settings tab says the new entry exists and that the tab is
+  planned for removal in the next release.
+
+### Changed
+
+- **Dependency floors are `^0.2.1-rc.5`.** `@deepseek-ai/dsh-mcp-client`, the
+  UI runtime dependency `@deepseek-ai/dsh-native-command`, the client
+  devDependencies, and both `engines.dsh` fields move to rc.5. The bridge
+  schema is byte-identical to rc.2 (`stdio` | `streamable-http`, reconnect cap
+  `2147483647`, MCP SDK 2.2.0, cordis peer `~4.0.5`), so no code changed; the
+  floor moves because rc.5 client peers are exact-version rc.5 packages and a
+  rc.2–rc.4 host would otherwise mix tuples. `minimumReleaseAgeExclude` lists
+  the rc.5 packages for the same reason.
+- The browser bundle declares `@deepseek-ai/dsh-client-ui-sidebar` and
+  `@deepseek-ai/dsh-client-ui-layout` in `dsh.client.inject`. Both entries
+  render the same `McpPanel`; internal read/write logic is untouched.
+
+### Deprecated
+
+- **Settings → Built-in plugins → Plugin: MCP Manager** still opens the same
+  panel in 0.10.0 and is planned for removal in 0.11.0.
+
 ## [0.9.0] - 2026-10-17
 
 Versioned together with `dsh-project-mcp-ui` 0.9.0. This source version and
@@ -910,7 +1445,16 @@ carry an explicit `type`.
 Security note: `stdio` lines in `.dsh/mcp.yml` spawn their `command` inside the dsh host
 process, so project files are executable-code carriers — add them only in trusted projects.
 
-[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.9.0...HEAD
+[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.1...v0.15.0
+[0.14.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.0...v0.14.1
+[0.14.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.0...v0.14.1
+[0.14.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.12.0...v0.13.0
+[0.12.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.11.1...v0.12.0
+[0.11.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.11.0...v0.11.1
+[0.11.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.10.0...v0.11.0
+[0.10.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.8.0...v0.8.2
 [0.8.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.8.0...v0.8.1

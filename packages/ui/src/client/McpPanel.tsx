@@ -1,7 +1,7 @@
-/** MCP settings tab: layers, activation, delete, and per-tool switches. */
+/** MCP panel: layers, activation, delete, and per-tool switches. */
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { Button, IconChevronDownOutlineRegular, IconFolderCloseRegular, IconInfoOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, IconWarningOutlineRegular, Input, Menu, Modal, SegmentedControl, StateDot, Switch, Tag, Tooltip } from "@deepseek-ai/dsh-client-ui-primitives";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { Button, IconChevronDownOutlineRegular, IconFolderCloseRegular, IconInfoOutlineRegular, IconPlusOutlineRegular, IconTrashOutlineRegular, IconWarningOutlineRegular, Input, Menu, Modal, SegmentedControl, StateDot, Switch, Tag, Tooltip } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import {
   MCP_UI_ADD_PATH,
   MCP_UI_EVENTS_PATH,
@@ -10,7 +10,10 @@ import {
   MCP_UI_STATE_PATH,
   MCP_UI_TOOL_PATH,
   MCP_UI_TOOLS_PATH,
+  MCP_UI_TRUST_PATH,
+  type McpUiContextCost,
   type McpUiResult,
+  type McpUiResultCost,
   type McpUiServer,
   type McpUiState,
   type McpUiTool,
@@ -20,15 +23,17 @@ import type { McpUiLocaleKey } from "./locales.ts";
 import { collapseServers, partitionShadowed, type LogicalServer } from "./collapse.ts";
 import { displayHomePath, profileNameFromFile, serverActionsOpen } from "./display.ts";
 import { parsePastedConfig, type PasteConfigFailure } from "./paste-config.ts";
-import { addPathForTarget, badgeTone, confirmationDisplay, emptyDraft, partitionRows, profileEnd, validateAddDraft, type AddDraft, type AddScope } from "./panel-helpers.ts";
-import { PANEL_CSS } from "./style.ts";
+import { addPathForTarget, badgeTone, confirmationDisplay, emptyDraft, partitionRows, profileEnd, trustChrome, validateAddDraft, type AddDraft, type AddScope } from "./panel-helpers.ts";
+import { contextCostView, formatTokenCount, orderWorkspaceGroups, resultCostView, workspaceGroupMarker, workspaceHeader, type ContextCostView, type ResultCostView, type WorkspaceGroupMarker } from "./workspace.ts";
 
 export interface McpPanelProps {
-  t: (key: McpUiLocaleKey, params?: Record<string, unknown>) => string;
+  readonly t: (key: McpUiLocaleKey, params?: Record<string, unknown>) => string;
+  readonly sessionId?: string;
 }
 
 type Pending =
   | { kind: "server"; action: "enable" | "disable" | "remove"; row: McpUiServer }
+  | { kind: "server"; action: "mode"; row: McpUiServer; mode: "eager" | "lazy" }
   | { kind: "tool"; row: McpUiServer; tool: string; enabled: boolean };
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -74,7 +79,7 @@ async function post(path: string, body: Record<string, unknown>): Promise<McpUiR
 
 function fileName(path: string): string {
   const parts = path.split(/[/\\]/);
-  return parts[parts.length - 1] ?? path;
+  return parts.at(-1) ?? path;
 }
 
 type StatusTone = "running" | "waiting" | "starting" | "error" | "off";
@@ -101,7 +106,6 @@ function problemStatus(reason: string | null, t: McpPanelProps["t"]): { label: s
       return { label: t("statusConfigInvalid"), detail: t("skipConfigInvalid") };
     case null:
     case "":
-    case "idle":
       return { label: t("statusFailed"), detail: null };
     default:
       return { label: t("statusUnmounted"), detail: t("skipOther", { reason: reason ?? "" }) };
@@ -118,9 +122,10 @@ function runningLabel(count: number, t: McpPanelProps["t"]): string {
 function runtimeStatus(row: McpUiServer, t: McpPanelProps["t"]): RuntimeStatus {
   if (!row.enabled) return { label: t("statusOff"), detail: null, tone: "off" };
   if (row.fiberPhase === "failed") return { ...problemStatus(row.skipReason, t), tone: "error" };
+  if (row.active && row.mode === "lazy") return { label: t("statusLazyReady"), detail: null, tone: "waiting" };
   if (row.active) return { label: runningLabel(row.toolCount, t), detail: null, tone: "running" };
   if (row.fiberPhase === "loading") return { label: t("statusStarting"), detail: null, tone: "starting" };
-  if (row.skipReason === "idle" || row.skipReason == null || row.skipReason === "" || row.fiberPhase === "pending" || row.fiberPhase === null) {
+  if (row.skipReason == null || row.skipReason === "" || row.fiberPhase === "pending" || row.fiberPhase === null) {
     return { label: t("statusIdle"), detail: null, tone: "waiting" };
   }
   return { ...problemStatus(row.skipReason, t), tone: "error" };
@@ -141,7 +146,40 @@ function groupedLogical(rows: McpUiServer[], keyOf: (server: LogicalServer<McpUi
   return [...map.entries()];
 }
 
-export function McpPanel({ t }: McpPanelProps) {
+/** 一个工作区分组：键是宿主的工作区身份，标签是行上带原始大小写的路径。 */
+interface WorkspaceGroup {
+  readonly label: string;
+  readonly servers: LogicalServer<McpUiServer>[];
+}
+
+/**
+ * 项目层按宿主给的工作区键分组。用键而不是路径做分组键，同一工作区的不同
+ * 写法（尾分隔符、Windows 大小写）不会裂成两组，POSIX 上大小写不同的两个
+ * 工作区也不会被并成一组。
+ */
+function groupProjectRows(rows: McpUiServer[]): Array<readonly [string, WorkspaceGroup]> {
+  const map = new Map<string, WorkspaceGroup>();
+  for (const server of collapseServers(rows)) {
+    const key = server.winner.projectKey;
+    const group = map.get(key);
+    if (group === undefined) map.set(key, { label: server.winner.projectRoot, servers: [server] });
+    else group.servers.push(server);
+  }
+  return [...map.entries()];
+}
+
+/** 一个分组：标题是工作区路径或用户层文件；marker 只给工作区分组。 */
+interface DisplayGroup {
+  label: string;
+  servers: LogicalServer<McpUiServer>[];
+  marker?: WorkspaceGroupMarker;
+}
+
+function displayGroups(groups: ReadonlyArray<readonly [string, LogicalServer<McpUiServer>[]]>): DisplayGroup[] {
+  return groups.map(([label, servers]) => ({ label, servers }));
+}
+
+export function McpPanel({ t, sessionId }: McpPanelProps) {
   const [state, setState] = useState<McpUiState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -154,6 +192,7 @@ export function McpPanel({ t }: McpPanelProps) {
   const [draft, setDraft] = useState<AddDraft>(emptyDraft([]));
   const [formError, setFormError] = useState<string | null>(null);
   const [pasteNote, setPasteNote] = useState<string | null>(null);
+  const [revokeOpen, setRevokeOpen] = useState(false);
   const loadRef = useRef<() => void>(() => {});
   const loadSeq = useRef(0);
   const settleTimer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
@@ -175,7 +214,8 @@ export function McpPanel({ t }: McpPanelProps) {
   const load = () => {
     const seq = loadSeq.current + 1;
     loadSeq.current = seq;
-    fetch(MCP_UI_STATE_PATH, { credentials: "same-origin", headers: { accept: "application/json" } })
+    const path = sessionId ? `${MCP_UI_STATE_PATH}?sessionId=${encodeURIComponent(sessionId)}` : MCP_UI_STATE_PATH;
+    fetch(path, { credentials: "same-origin", headers: { accept: "application/json" } })
       .then(async (response) => {
         const text = await readBody(response);
         if (!response.ok) throw new Error(`HTTP ${String(response.status)} ${text.slice(0, 400) || "响应为空"}（${MCP_UI_STATE_PATH}）`);
@@ -186,7 +226,7 @@ export function McpPanel({ t }: McpPanelProps) {
           throw new Error(`响应不是 JSON：${text.slice(0, 400) || "空"}（${MCP_UI_STATE_PATH}）`);
         }
         if (!Array.isArray(payload.servers) || !Array.isArray(payload.openTargets) || !Array.isArray(payload.writeTargets)) {
-          throw new Error(`响应缺少 servers/openTargets/writeTargets：${text.slice(0, 400)}`);
+          throw new TypeError(`响应缺少 servers/openTargets/writeTargets：${text.slice(0, 400)}`);
         }
         if (loadSeq.current !== seq) return;
         setState(payload);
@@ -201,17 +241,22 @@ export function McpPanel({ t }: McpPanelProps) {
   };
   loadRef.current = load;
 
+  // 浏览器切换主会话时只刷新数据，保留同一条事件流和表单草稿。
   useEffect(() => {
-    load();
+    loadRef.current();
+    return () => { loadSeq.current += 1; };
+  }, [sessionId]);
+
+  useEffect(() => {
     let source: EventSource | null = null;
     let poll: ReturnType<typeof setInterval> | undefined;
     const startPoll = () => {
       if (poll !== undefined) return;
-      poll = setInterval(load, 8000);
+      poll = setInterval(() => loadRef.current(), 8000);
     };
     try {
       source = new EventSource(MCP_UI_EVENTS_PATH);
-      source.addEventListener("updated", () => load());
+      source.addEventListener("updated", () => loadRef.current());
       source.onerror = () => {
         source?.close();
         source = null;
@@ -241,7 +286,7 @@ export function McpPanel({ t }: McpPanelProps) {
         setError(name === "" ? message : `${name}：${message}`);
       }
       else setError(null);
-      load();
+      loadRef.current();
       return result;
     } finally {
       setBusy(false);
@@ -268,7 +313,8 @@ export function McpPanel({ t }: McpPanelProps) {
     if (next.kind === "tool") {
       await run({ ...common, tool: next.tool, enabled: next.enabled }, MCP_UI_TOOL_PATH);
     } else {
-      await run({ ...common, action: next.action === "remove" ? "remove" : next.action }, MCP_UI_SERVER_PATH);
+      const mode = next.action === "mode" ? { mode: next.mode } : {};
+      await run({ ...common, action: next.action, ...mode }, MCP_UI_SERVER_PATH);
     }
     setPending(null);
     if (toolsFor?.serverName === next.row.serverName) void openTools(next.row);
@@ -350,7 +396,7 @@ export function McpPanel({ t }: McpPanelProps) {
       }
       setAddOpen(false);
       setError(null);
-      load();
+      loadRef.current();
     } finally {
       setBusy(false);
     }
@@ -369,9 +415,17 @@ export function McpPanel({ t }: McpPanelProps) {
 
   const homeDir = state?.homeDir;
   const showUserPath = (path: string) => displayHomePath(path, homeDir);
-  const { projectRows, userRows, profileBuckets } = partitionRows(state?.servers ?? []);
-  const projectGroups = groupedLogical(projectRows, (server) => server.winner.projectRoot);
-  const userGroups = groupedLogical(userRows, (server) => showUserPath(server.winner.filePath));
+  const servers = state?.servers ?? [];
+  const activeProject = state?.activeProject ?? null;
+  const activeProjectKey = state?.activeProjectKey ?? null;
+  const contextCost = sessionId && state?.contextCost?.sessionId !== sessionId ? undefined : state?.contextCost;
+  const resultCost = sessionId && state?.resultCost?.sessionId !== sessionId ? undefined : state?.resultCost;
+  const { projectRows, userRows, profileBuckets } = partitionRows(servers);
+  const projectGroups: DisplayGroup[] = orderWorkspaceGroups(groupProjectRows(projectRows), activeProjectKey).map(([key, group]) => {
+    const marker = workspaceGroupMarker(key, activeProjectKey);
+    return marker === null ? { label: group.label, servers: group.servers } : { label: group.label, servers: group.servers, marker };
+  });
+  const userGroups = displayGroups(groupedLogical(userRows, (server) => showUserPath(server.winner.filePath)));
   const profileTitle = (name: string) => name === "" ? t("profileLayerPlain") : t("profileLayer", { end: profileEnd(name, t) });
   const openLabel = (target: McpUiState["openTargets"][number]) => {
     if (target.source === "dsh-user-yml") return t("userFile");
@@ -386,11 +440,36 @@ export function McpPanel({ t }: McpPanelProps) {
   const addTarget = addTargets.find((item) => item.id === draft.scope);
   const scopeReady = (id: AddScope) => addTargets.some((item) => item.id === id);
   const addPath = addPathForTarget(addTarget, showUserPath);
+  const trust = state?.trust;
+  const chrome = trustChrome(trust, activeProject);
+
+  /** 信任或取消信任当前工作区后立刻重读：装载由宿主对账完成，页面只等下一次状态。 */
+  const setWorkspaceTrusted = async (trusted: boolean) => {
+    if (busy || activeProject === null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await post(MCP_UI_TRUST_PATH, { projectRoot: activeProject, trusted });
+      if (!result.ok) {
+        setError("message" in result ? result.message : t("error"));
+        return;
+      }
+      setRevokeOpen(false);
+      loadRef.current();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const { removes: pendingRemoves, title: pendingTitle, will: pendingWill, wont: pendingWont } = confirmationDisplay(pending, showUserPath, t);
+  const changeMode = (row: McpUiServer, mode: "eager" | "lazy") => askOrRun({ kind: "server", action: "mode", row, mode });
 
   return (
     <div className="dsh-mcp-ui">
+      <WorkspaceHeader activeProject={activeProject} activeProjectKey={activeProjectKey} servers={servers} contextCost={contextCost} resultCost={resultCost} t={t} />
+      {chrome === "notice" && (
+        <TrustNotice busy={busy} onTrust={() => void setWorkspaceTrusted(true)} t={t} />
+      )}
       <div className="intro">
         <p>{t("intro")}</p>
         <Tooltip label={t("introHelp")} side="right" portal maxWidth={420} openOnClick>
@@ -424,6 +503,11 @@ export function McpPanel({ t }: McpPanelProps) {
             </Button>
           )}
         />
+        {chrome === "revoke" && (
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => setRevokeOpen(true)}>
+            {t("trustRevokeAction")}
+          </Button>
+        )}
       </div>
       {error !== null && (
         <p className="dsh-mcp-banner" role="alert">
@@ -434,11 +518,11 @@ export function McpPanel({ t }: McpPanelProps) {
       {state === null && error === null && <p className="empty">{t("loading")}</p>}
       {state !== null && state.servers.length === 0 && <p className="empty">{t("empty")}</p>}
 
-      <ServerGroups title={t("projectLayer")} groups={projectGroups} busy={busy} t={t} homeDir={homeDir} writeTargets={state?.writeTargets ?? []} onToggle={(row, enabled) => askOrRun({ kind: "server", action: enabled ? "enable" : "disable", row })} onRemove={(row) => askOrRun({ kind: "server", action: "remove", row })} onTools={(row) => void openTools(row)} />
+      <ServerGroups title={t("projectLayer")} groups={projectGroups} busy={busy} t={t} homeDir={homeDir} writeTargets={state?.writeTargets ?? []} onMode={changeMode} onToggle={(row, enabled) => askOrRun({ kind: "server", action: enabled ? "enable" : "disable", row })} onRemove={(row) => askOrRun({ kind: "server", action: "remove", row })} onTools={(row) => void openTools(row)} />
       {profileBuckets.map(([name, rows]) => (
-        <ServerGroups key={name === "" ? "profile" : name} title={profileTitle(name)} groups={groupedLogical(rows, (server) => showUserPath(server.winner.filePath))} busy={busy} t={t} homeDir={homeDir} writeTargets={state?.writeTargets ?? []} onToggle={(row, enabled) => askOrRun({ kind: "server", action: enabled ? "enable" : "disable", row })} onRemove={(row) => askOrRun({ kind: "server", action: "remove", row })} onTools={(row) => void openTools(row)} />
+        <ServerGroups key={name === "" ? "profile" : name} title={profileTitle(name)} groups={displayGroups(groupedLogical(rows, (server) => showUserPath(server.winner.filePath)))} busy={busy} t={t} homeDir={homeDir} writeTargets={state?.writeTargets ?? []} onMode={changeMode} onToggle={(row, enabled) => askOrRun({ kind: "server", action: enabled ? "enable" : "disable", row })} onRemove={(row) => askOrRun({ kind: "server", action: "remove", row })} onTools={(row) => void openTools(row)} />
       ))}
-      <ServerGroups title={t("userLayer")} groups={userGroups} busy={busy} t={t} homeDir={homeDir} writeTargets={state?.writeTargets ?? []} onToggle={(row, enabled) => askOrRun({ kind: "server", action: enabled ? "enable" : "disable", row })} onRemove={(row) => askOrRun({ kind: "server", action: "remove", row })} onTools={(row) => void openTools(row)} />
+      <ServerGroups title={t("userLayer")} groups={userGroups} busy={busy} t={t} homeDir={homeDir} writeTargets={state?.writeTargets ?? []} onMode={changeMode} onToggle={(row, enabled) => askOrRun({ kind: "server", action: enabled ? "enable" : "disable", row })} onRemove={(row) => askOrRun({ kind: "server", action: "remove", row })} onTools={(row) => void openTools(row)} />
 
       <Modal
         open={pending !== null}
@@ -455,6 +539,20 @@ export function McpPanel({ t }: McpPanelProps) {
       >
         {pendingWont !== "" && <p className="dsh-mcp-confirm-note">{pendingWont}</p>}
       </Modal>
+
+      <Modal
+        open={revokeOpen}
+        onClose={() => setRevokeOpen(false)}
+        title={t("trustRevokeTitle")}
+        closeLabel={t("cancel")}
+        description={t("trustRevokeBody")}
+        footer={(
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setRevokeOpen(false)}>{t("cancel")}</Button>
+            <Button variant="primary" size="sm" disabled={busy} onClick={() => void setWorkspaceTrusted(false)}>{t("trustRevokeAction")}</Button>
+          </>
+        )}
+      />
 
       <Modal
         open={addOpen}
@@ -500,6 +598,10 @@ export function McpPanel({ t }: McpPanelProps) {
           <div className="dsh-mcp-add-field">
             <label className="dsh-mcp-add-label" htmlFor="dsh-mcp-add-name">{t("addName")}</label>
             <Input id="dsh-mcp-add-name" className="dsh-mcp-add-input" value={draft.name} placeholder={t("addNamePlaceholder")} disabled={busy} autoComplete="off" spellCheck={false} data-modal-autofocus onChange={(event) => updateDraft({ name: event.target.value })} />
+          </div>
+          <div className="dsh-mcp-add-field">
+            <span className="dsh-mcp-add-label" aria-hidden="true">{t("loadingMode")}</span>
+            <LoadingMode value={draft.mode} disabled={busy} t={t} onChange={(mode) => updateDraft({ mode })} />
           </div>
           <div className="dsh-mcp-add-field">
             <span className="dsh-mcp-add-label" aria-hidden="true">{t("addTransport")}</span>
@@ -591,31 +693,48 @@ export function McpPanel({ t }: McpPanelProps) {
   );
 }
 
-function ServerGroups({ title, groups, busy, t, homeDir, writeTargets, onToggle, onRemove, onTools }: {
-  title: string;
-  groups: Array<[string, LogicalServer<McpUiServer>[]]>;
-  busy: boolean;
-  t: McpPanelProps["t"];
-  homeDir: string | undefined;
-  writeTargets: McpUiState["writeTargets"];
-  onToggle: (row: McpUiServer, enabled: boolean) => void;
-  onRemove: (row: McpUiServer) => void;
-  onTools: (row: McpUiServer) => void;
+function LoadingMode({ value, disabled, t, onChange }: {
+  readonly value: McpUiServer["mode"];
+  readonly disabled: boolean;
+  readonly t: McpPanelProps["t"];
+  readonly onChange: (mode: "eager" | "lazy") => void;
+}) {
+  const id = useId();
+  return <SegmentedControl id={id} label={t("loadingMode")} value={value ?? "eager"} disabled={disabled} onChange={onChange} options={[
+    { value: "eager", label: t("loadingModeEager") },
+    { value: "lazy", label: t("loadingModeLazy") }
+  ]} />;
+}
+
+function ServerGroups({ title, groups, busy, t, homeDir, writeTargets, onToggle, onRemove, onTools, onMode }: {
+  readonly title: string;
+  readonly groups: DisplayGroup[];
+  readonly busy: boolean;
+  readonly t: McpPanelProps["t"];
+  readonly homeDir: string | undefined;
+  readonly writeTargets: McpUiState["writeTargets"];
+  readonly onToggle: (row: McpUiServer, enabled: boolean) => void;
+  readonly onRemove: (row: McpUiServer) => void;
+  readonly onTools: (row: McpUiServer) => void;
+  readonly onMode: (row: McpUiServer, mode: "eager" | "lazy") => void;
 }) {
   if (groups.length === 0) return null;
   return (
     <section className="section">
       <h3>{title}</h3>
       <div className="groups">
-        {groups.map(([label, servers]) => (
-          <div className="group" key={label}>
+        {groups.map((group) => (
+          <div className="group" key={group.label}>
             <div className="group-head">
               <IconFolderCloseRegular size={16} />
-              <span className="group-path" title={label}>{label}</span>
-              <span className="group-count">{t("serverCount", { count: servers.length })}</span>
+              <span className="group-path" title={group.label}>{group.label}</span>
+              <span className="group-count">{t("serverCount", { count: group.servers.length })}</span>
+              {group.marker === "current" && (
+                <Tag className="dsh-mcp-group-tag" tone="neutral">{t("workspaceCurrent")}</Tag>
+              )}
             </div>
-            {servers.map((server) => (
-              <ServerCard key={server.winner.source + server.winner.filePath + server.winner.serverName} server={server} busy={busy} locked={!serverActionsOpen(server.winner, writeTargets)} t={t} homeDir={homeDir} onToggle={(enabled) => onToggle(server.winner, enabled)} onRemove={() => onRemove(server.winner)} onTools={() => onTools(server.winner)} />
+            {group.servers.map((server) => (
+              <ServerCard key={server.winner.source + server.winner.filePath + server.winner.serverName} server={server} busy={busy} locked={!serverActionsOpen(server.winner, writeTargets)} t={t} homeDir={homeDir} onToggle={(enabled) => onToggle(server.winner, enabled)} onRemove={() => onRemove(server.winner)} onTools={() => onTools(server.winner)} onMode={(mode) => onMode(server.winner, mode)} />
             ))}
           </div>
         ))}
@@ -624,15 +743,203 @@ function ServerGroups({ title, groups, busy, t, homeDir, writeTargets, onToggle,
   );
 }
 
-function ServerCard({ server, busy, locked, t, homeDir, onToggle, onRemove, onTools }: {
-  server: LogicalServer<McpUiServer>;
-  busy: boolean;
-  locked: boolean;
-  t: McpPanelProps["t"];
-  homeDir: string | undefined;
-  onToggle: (enabled: boolean) => void;
-  onRemove: () => void;
-  onTools: () => void;
+/**
+ * 未信任工作区的提示条：只在 `projectTrust=allowlist` 且当前工作区未信任时出现。
+ * 说明「配置没有被读」而不是「配置为空」——两者在列表里长得一样。
+ */
+function TrustNotice({ busy, onTrust, t }: {
+  readonly busy: boolean;
+  readonly onTrust: () => void;
+  readonly t: McpPanelProps["t"];
+}) {
+  return (
+    <output className="trust-notice">
+      <IconWarningOutlineRegular size={16} />
+      <div className="trust-notice-body">
+        <p className="trust-notice-title">{t("trustNoticeTitle")}</p>
+        <p className="trust-notice-text">{t("trustNoticeBody")}</p>
+      </div>
+      <Button size="sm" variant="primary" disabled={busy} onClick={onTrust}>
+        {t("trustNoticeAction")}
+      </Button>
+    </output>
+  );
+}
+
+/** 「当前工作区」抬头：名称、路径、计数与范围说明。两个入口都渲染同一个面板，因此都带上这一块。 */
+function WorkspaceHeader({ activeProject, activeProjectKey, servers, contextCost, resultCost, t }: {
+  readonly activeProject: string | null;
+  readonly activeProjectKey: string | null;
+  readonly servers: McpUiServer[];
+  readonly contextCost: McpUiContextCost | undefined;
+  readonly resultCost: McpUiResultCost | undefined;
+  readonly t: McpPanelProps["t"];
+}) {
+  const header = workspaceHeader(activeProject, activeProjectKey, servers);
+  const cost = contextCostView(contextCost);
+  const results = resultCostView(resultCost);
+  const codeMode = cost?.unsupported === true || results?.unsupported === true;
+  return (
+    <section className="workspace-head">
+      <p className="workspace-label">{t("currentWorkspace")}</p>
+      <div className="workspace-title">
+        <p className="workspace-name">{header.known ? header.name : t("workspaceUnknown")}</p>
+        {header.path !== null && <p className="workspace-path" title={header.path}>{header.path}</p>}
+      </div>
+      {(cost !== null || results !== null) && (
+        <div className="workspace-costs">
+          {codeMode ? (
+            <CodeModeCostTag t={t} />
+          ) : (
+            <>
+              {cost !== null && contextCost !== undefined && (
+                <ContextCostTag cost={cost} warnTokens={contextCost.warnTokens} alertTokens={contextCost.alertTokens} t={t} />
+              )}
+              {results !== null && (
+                <ResultCostTag cost={results} definitions={cost?.estTokens ?? 0} t={t} />
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {header.segments.length > 0 && (
+        <p className="workspace-status">
+          {header.segments.map((segment, index) => (
+            <span key={segment.key}>{index === 0 ? "" : " · "}{t(segment.key, { count: segment.count })}</span>
+          ))}
+        </p>
+      )}
+      <p className="workspace-note">{header.known ? t("workspaceScopeNote") : t("workspaceUnknownHint")}</p>
+    </section>
+  );
+}
+
+/** 阈值提醒行：达到提醒/警告阈值时才追加。 */
+function costThresholdLines(level: ContextCostView["level"], warnTokens: number, alertTokens: number, t: McpPanelProps["t"]): string[] {
+  if (level === "alert") return [t("contextCostAlert", { alert: formatTokenCount(alertTokens) })];
+  if (level === "warn") return [t("contextCostWarn", { warn: formatTokenCount(warnTokens) })];
+  return [];
+}
+
+/** 定义标签的色调：警告阈值用 danger，提醒阈值用 warning，否则 neutral。 */
+function costTagTone(level: ContextCostView["level"]): "danger" | "warning" | "neutral" {
+  if (level === "alert") return "danger";
+  if (level === "warn") return "warning";
+  return "neutral";
+}
+
+/** 结果分项的显示名：共享代理组、Lazy 服务器或普通服务器。 */
+function resultServerName(server: ResultCostView["top"][number], t: McpPanelProps["t"]): string {
+  if (server.kind === "lazy-proxy") return t("contextCostLazyProxies");
+  if (server.kind === "lazy") return t("contextResultLazyName", { name: server.name });
+  return server.name;
+}
+
+/**
+ * 上下文占用标签。文字只留一个短数值，阈值细节收进点击展开的气泡：
+ * 超过提醒阈值用 warning 色，超过警告阈值换 danger 色并加警告图标（不只靠颜色区分）。
+ */
+function ContextCostTag({ cost, warnTokens, alertTokens, t }: {
+  readonly cost: ContextCostView;
+  readonly warnTokens: number;
+  readonly alertTokens: number;
+  readonly t: McpPanelProps["t"];
+}) {
+  const share = cost.percent === null ? "" : t("contextCostWindowShare", { percent: String(cost.percent) });
+  const lines = [
+    share === ""
+      ? t("contextCostHelpNoWindow", { tokens: cost.tokens })
+      : t("contextCostHelp", { tokens: cost.tokens, share }),
+    ...cost.top.map((server) => t("contextCostServerLine", {
+      name: server.kind === "lazy-proxy" ? t("contextCostLazyProxies") : server.name,
+      count: server.tools,
+      tokens: server.tokens
+    })),
+    ...costThresholdLines(cost.level, warnTokens, alertTokens, t)
+  ];
+  const label = cost.level === "alert"
+    ? t("contextCostAriaAlert", { tokens: cost.tokens, alert: formatTokenCount(alertTokens) })
+    : t("contextCostAria", { tokens: cost.tokens });
+  return (
+    <p className={`workspace-cost cost-${cost.level}`}>
+      <Tooltip label={lines.join("\n")} side="bottom" portal maxWidth={360} openOnClick>
+        <button type="button" className="workspace-cost-anchor" aria-label={label}>
+          <Tag tone={costTagTone(cost.level)}>
+            {cost.level === "alert" && <IconWarningOutlineRegular size={12} />}
+            {t("contextCostTag", { tokens: cost.tokens })}
+          </Tag>
+        </button>
+      </Tooltip>
+    </p>
+  );
+}
+
+/**
+ * 工具调用结果标签。文字只留结果总量；说明气泡给出占窗口比例、与工具定义的
+ * 合计，以及结果最大的几台服务器。结果可能已被裁剪或压缩，气泡里写明口径。
+ */
+function ResultCostTag({ cost, definitions, t }: {
+  readonly cost: ResultCostView;
+  /** 工具定义的原始估算值；为 0 时不显示合计行。 */
+  readonly definitions: number;
+  readonly t: McpPanelProps["t"];
+}) {
+  const share = cost.percent === null ? "" : t("contextCostWindowShare", { percent: String(cost.percent) });
+  const lines = [
+    share === ""
+      ? t("contextResultHelpNoWindow", { tokens: cost.tokens })
+      : t("contextResultHelp", { tokens: cost.tokens, share }),
+    ...(definitions > 0
+      ? [t("contextResultCombined", {
+          definitions: formatTokenCount(definitions),
+          results: cost.tokens,
+          total: formatTokenCount(definitions + cost.estTokens)
+        })]
+      : []),
+    ...cost.top.map((server) => t("contextResultServerLine", {
+      name: resultServerName(server, t),
+      count: server.calls,
+      tokens: server.tokens
+    }))
+  ];
+  return (
+    <p className="workspace-cost cost-result">
+      <Tooltip label={lines.join("\n")} side="bottom" portal maxWidth={360} openOnClick>
+        <button type="button" className="workspace-cost-anchor" aria-label={t("contextResultAria", { tokens: cost.tokens })}>
+          <Tag tone="neutral">{t("contextResultTag", { tokens: cost.tokens })}</Tag>
+        </button>
+      </Tooltip>
+    </p>
+  );
+}
+
+/**
+ * 代码模式（PTC）标签：定义被渲染进系统提示词、结果嵌在 run_code 内部，
+ * 两份口径都无法按工具估算。显示一个「无法估算」并在气泡里说明原因，
+ * 不给出误导性的零，也不按原生口径硬算。
+ */
+function CodeModeCostTag({ t }: { readonly t: McpPanelProps["t"] }) {
+  return (
+    <p className="workspace-cost cost-ok">
+      <Tooltip label={t("contextCostCodeModeHelp")} side="bottom" portal maxWidth={360} openOnClick>
+        <button type="button" className="workspace-cost-anchor" aria-label={t("contextCostCodeModeAria")}>
+          <Tag tone="neutral">{t("contextCostCodeModeTag")}</Tag>
+        </button>
+      </Tooltip>
+    </p>
+  );
+}
+
+function ServerCard({ server, busy, locked, t, homeDir, onToggle, onRemove, onTools, onMode }: {
+  readonly server: LogicalServer<McpUiServer>;
+  readonly busy: boolean;
+  readonly locked: boolean;
+  readonly t: McpPanelProps["t"];
+  readonly homeDir: string | undefined;
+  readonly onToggle: (enabled: boolean) => void;
+  readonly onRemove: () => void;
+  readonly onTools: () => void;
+  readonly onMode: (mode: "eager" | "lazy") => void;
 }) {
   const row = server.winner;
   const status = runtimeStatus(row, t);
@@ -672,24 +979,14 @@ function ServerCard({ server, busy, locked, t, homeDir, onToggle, onRemove, onTo
         {identityNames !== "" && <p className="shadow-note">{t("shadowedIdentityNote", { names: identityNames, winner: row.serverName })}</p>}
       </div>
       <div className="actions">
-        <Button variant="outline" size="sm" disabled={busy} onClick={onTools}>{t("tools")}</Button>
+        <LoadingMode value={row.mode} disabled={busy || locked} t={t} onChange={onMode} />
+        {row.mode !== "lazy" && <Button variant="outline" size="sm" disabled={busy} onClick={onTools}>{t("tools")}</Button>}
         <span className="danger-wrap" title={locked ? t("workspaceLocked") : undefined}>
           <Button className="danger" variant="ghost" size="sm" disabled={busy || locked} icon={<IconTrashOutlineRegular size={16} />} onClick={onRemove}>{t("remove")}</Button>
         </span>
       </div>
     </article>
   );
-}
-
-export function installPanelStyle(): void {
-  if (typeof document === "undefined") return;
-  let tag = document.getElementById("dsh-project-mcp-ui");
-  if (tag === null) {
-    tag = document.createElement("style");
-    tag.id = "dsh-project-mcp-ui";
-    document.head.appendChild(tag);
-  }
-  if (tag.textContent !== PANEL_CSS) tag.textContent = PANEL_CSS;
 }
 
 /** Layout is inline because the dialog is portaled and its flex column shrinks children.

@@ -61,6 +61,128 @@ export const PANEL_CSS = `
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
 }
+/* 「当前工作区」抬头：平面文本块，不加卡片边框。 */
+.dsh-mcp-ui .workspace-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+/* 未信任工作区提示条：说明「没读配置」而不是「没有配置」。 */
+.dsh-mcp-ui .trust-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: 10px;
+  background: var(--dsw-alias-settings-card-fill);
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-mcp-ui .trust-notice > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--dsw-alias-state-business-primary);
+}
+.dsh-mcp-ui .trust-notice-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dsh-mcp-ui .trust-notice-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-mcp-ui .trust-notice-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+.dsh-mcp-ui .workspace-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+/* 工作区名与完整路径同一行：名字保持原样，路径占余下宽度并省略。 */
+.dsh-mcp-ui .workspace-title {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+.dsh-mcp-ui .workspace-name {
+  flex: none;
+  max-width: 100%;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+  color: var(--dsw-alias-label-primary);
+  overflow-wrap: anywhere;
+}
+.dsh-mcp-ui .workspace-path {
+  flex: 1 1 auto;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-mcp-ui .workspace-status {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-mcp-ui .workspace-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+/* 上下文占用标签：只留短数值，细节在点击展开的气泡里。定义与结果并排。 */
+.dsh-mcp-ui .workspace-costs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.dsh-mcp-ui .workspace-cost {
+  margin: 0;
+}
+.dsh-mcp-ui .workspace-cost-anchor {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  border-radius: var(--dsw-radius-md);
+}
+.dsh-mcp-ui .workspace-cost-anchor:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+.dsh-mcp-ui .workspace-cost.cost-alert .workspace-cost-anchor > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.dsh-mcp-ui .dsh-mcp-group-tag {
+  flex: none;
+}
 .dsh-mcp-ui .groups {
   display: flex;
   flex-direction: column;
@@ -400,5 +522,80 @@ button.dsh-mcp-switch.dsh-mcp-switch-waiting[aria-checked="true"] > span {
 }
 .dsh-mcp-add-error {
   margin-top: 10px;
+}
+.dsh-mcp-page {
+  height: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: calc(var(--dsh-frame-top-clearance, 0px) + 16px) 32px 32px;
+}
+.dsh-mcp-page-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 960px;
+}
+.dsh-mcp-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.dsh-mcp-page-title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* 设置 → 通用 的入口行：与内置行一样用底部分隔线，右侧只放一个按钮。 */
+.dsh-mcp-entries-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 16px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+/* 插件管理页里的同一行：页面自己排间距，去掉通用行的分隔线和内边距。 */
+.dsh-mcp-entries-row-page {
+  padding: 0;
+  border-bottom: 0;
+}
+.dsh-mcp-entries-copy {
+  min-width: 0;
+}
+.dsh-mcp-entries-title {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-mcp-entries-description {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dsh-mcp-entries-dialog {
+  width: min(440px, 100%);
+  font-family: var(--dsw-font-family);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-mcp-entries-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dsh-mcp-entries-note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-mcp-entries-error {
+  margin-top: 12px;
 }
 `;

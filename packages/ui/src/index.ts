@@ -1,6 +1,6 @@
 /**
  * 配套 UI 的宿主半区。浏览器经 connection 的精确 Fetch 路由读写 projectMcp；
- * 页面本身由 ./client 挂进设置里的 Plugins 标签。headless 没有 connection 时
+ * 页面本身由 ./client 挂进主页侧栏与设置侧栏。headless 没有 connection 时
  * 本插件不注册路由，装载器照常工作。
  */
 import { spawn } from "node:child_process";
@@ -8,7 +8,8 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { Context } from "@deepseek-ai/cordis";
 import { openNativeTextFile } from "@deepseek-ai/dsh-native-command";
-import { serviceIdentityKeyOf, type McpRowSource, type ProjectFileState } from "dsh-project-mcp-manager";
+import Schema from "@deepseek-ai/schemastery";
+import { projectKeyOf, serviceIdentityKeyOf, type McpRowSource, type ProjectFileState } from "dsh-project-mcp-manager";
 import {
   MCP_UI_ADD_PATH,
   MCP_UI_OPEN_PATH,
@@ -17,15 +18,31 @@ import {
   MCP_UI_STATE_PATH,
   MCP_UI_TOOL_PATH,
   MCP_UI_TOOLS_PATH,
+  MCP_UI_TRUST_PATH,
   type McpUiLayer,
   type McpUiOpenTarget,
   type McpUiServer,
-  type McpUiState
+  type McpUiState,
+  type McpUiTrust
 } from "./wire.js";
 
 export const name = "dsh-project-mcp-ui";
 /** projectMcp 是硬依赖；connection 在子作用域里等待，headless 下 UI 行仍可 active。 */
 export const inject = ["projectMcp"];
+
+/**
+ * 两个 UI 入口的显隐，默认都显示。
+ * 值落宿主设置文档（`mcp-project-ui` 这一条），浏览器经 `ctx.configForms` 读写，
+ * 不写 profile patch。
+ *
+ * 两个字段都标 `.volatile()`：宿主只把 volatile 字段投影进设置表单
+ * （`settings.volatileForm`），不标的话这个命名空间不会出现在 `describe()` 里，
+ * 页面也就读不到、改不了。
+ */
+export const Config = Schema.object({
+  sidebar: Schema.boolean().default(true).volatile(),
+  settingsSection: Schema.boolean().default(true).volatile()
+});
 
 const YML_SOURCES = new Set<McpRowSource>(["dsh-project", "dsh-profile-user-yml", "dsh-user-yml"]);
 
@@ -60,8 +77,11 @@ function serverFrom(
   const managedPath = mcp.managedPathFor(source, projectRoot === "" ? file.project : projectRoot) ?? null;
   return {
     serverName: server.serverName,
+    ...(server.mode === undefined ? {} : { mode: server.mode }),
     source,
     projectRoot: projectRoot === "" ? file.project : projectRoot,
+    // 项目身份一律由宿主按自己的平台算：浏览器只比较这个键，不猜路径规则。
+    projectKey: projectRoot === "" ? "" : projectKeyOf(projectRoot),
     filePath: file.path,
     managedPath,
     needsYmlTakeover: !YML_SOURCES.has(source),
@@ -116,7 +136,7 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
   return body as Record<string, unknown>;
 }
 
-const MCP_ROW_SOURCES: readonly McpRowSource[] = [
+const MCP_ROW_SOURCES: ReadonlySet<McpRowSource> = new Set<McpRowSource>([
   "dsh-project",
   "dsh-project-json",
   "cc-project",
@@ -124,11 +144,11 @@ const MCP_ROW_SOURCES: readonly McpRowSource[] = [
   "dsh-profile-user",
   "dsh-user-yml",
   "dsh-user"
-];
+]);
 
 function asSource(value: unknown): McpRowSource {
   if (typeof value !== "string" || value === "") throw new Error("缺少 source");
-  if (!MCP_ROW_SOURCES.includes(value as McpRowSource)) throw new Error("未知 source");
+  if (!MCP_ROW_SOURCES.has(value as McpRowSource)) throw new Error("未知 source");
   return value as McpRowSource;
 }
 
@@ -140,6 +160,11 @@ function asString(value: unknown, label: string): string {
 function asTransport(value: unknown): "stdio" | "streamable-http" {
   if (value === "stdio" || value === "streamable-http") return value;
   throw new Error("传输只支持本地命令或远程地址");
+}
+
+function asLoadingMode(value: unknown): "eager" | "lazy" {
+  if (value === "eager" || value === "lazy") return value;
+  throw new Error("加载模式只支持 eager 或 lazy");
 }
 
 function optionalString(value: unknown, label: string): string | undefined {
@@ -183,14 +208,35 @@ function applyConnected(ctx: Context) {
     throw new Error("project mcp ui：connection 服务不可用，无法注册 /api/project-mcp 路由");
   }
 
-  const state = async (): Promise<McpUiState> => {
+  const state = async (sessionId?: string): Promise<McpUiState> => {
     const snapshot = await mcp.snapshot();
+    const writeTargets = mcp.writeTargets();
+    // 抬头与「添加 MCP」默认写入位置同源：有焦点时是当前工作区，只有一个已知
+    // 工作区时也是它，多个工作区且没有焦点时为空。
+    const activeProject = writeTargets.find((target) => target.id === "project")?.projectRoot ?? null;
+    const trust: McpUiTrust = (() => {
+      const state = mcp.trustState(activeProject ?? "");
+      return {
+        mode: state.mode,
+        required: state.required,
+        // 没有活动工作区时没有「当前」可谈；页面据此不显示信任提示。
+        trusted: activeProject === null ? null : state.trusted,
+        store: state.store
+      };
+    })();
     return {
       revision,
       servers: serversFrom(snapshot, mcp),
       openTargets: openTargetsFrom(snapshot, mcp),
-      writeTargets: mcp.writeTargets(),
-      homeDir: homedir()
+      writeTargets,
+      activeProject,
+      // 身份键由宿主按 projectKeyOf() 算，浏览器拿到的是可直接比较的值。
+      activeProjectKey: activeProject === null ? null : projectKeyOf(activeProject),
+      homeDir: homedir(),
+      // 浏览器选中态仅决定这两个只读估算；工作区、信任和写入目标始终由宿主决定。
+      contextCost: mcp.contextCost(sessionId),
+      resultCost: mcp.resultCost(sessionId),
+      trust
     };
   };
 
@@ -207,7 +253,10 @@ function applyConnected(ctx: Context) {
     {
       path: MCP_UI_STATE_PATH,
       methods: ["GET"],
-      fetch: async () => Response.json(await state())
+      fetch: async (request) => {
+        const sessionId = new URL(request.url).searchParams.get("sessionId") || undefined;
+        return Response.json(await state(sessionId));
+      }
     },
     {
       path: MCP_UI_OPEN_PATH,
@@ -231,6 +280,7 @@ function applyConnected(ctx: Context) {
         const path = await mcp.addServer(source, projectRoot, {
           serverName: asString(body.serverName, "serverName"),
           transport: asTransport(body.transport),
+          mode: body.mode === undefined ? undefined : asLoadingMode(body.mode),
           command: optionalString(body.command, "command"),
           args: optionalStringList(body.args, "args"),
           env: optionalStringMap(body.env, "env"),
@@ -256,6 +306,10 @@ function applyConnected(ctx: Context) {
             managedPath: mcp.managedPathFor(source, projectRoot) ?? null,
             filePath: typeof body.filePath === "string" ? body.filePath : ""
           });
+        }
+        if (action === "mode") {
+          const path = await mcp.setLoadingMode(source, projectRoot, rawName, asLoadingMode(body.mode));
+          return Response.json({ ok: true, path });
         }
         if (action !== "enable" && action !== "disable" && action !== "remove") throw new Error(`未知操作：${action}`);
         const path = action === "remove"
@@ -283,6 +337,17 @@ function applyConnected(ctx: Context) {
         }
         const path = await mcp.setToolEnabled(source, projectRoot, rawName, tool, body.enabled === true);
         return Response.json({ ok: true, path });
+      }
+    },
+    {
+      path: MCP_UI_TRUST_PATH,
+      methods: ["POST"],
+      fetch: async (request) => {
+        const body = await readJson(request);
+        const projectRoot = asString(body.projectRoot, "projectRoot");
+        if (typeof body.trusted !== "boolean") throw new Error("trusted 必须是布尔值");
+        const trust = await mcp.setProjectTrusted(projectRoot, body.trusted);
+        return Response.json({ ok: true, trust });
       }
     },
     {

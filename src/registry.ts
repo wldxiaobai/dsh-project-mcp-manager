@@ -8,14 +8,15 @@
  * 装载模型：
  *   - 每个 (项目, serverName) 在宿主 ctx 上装载一个 @deepseek-ai/dsh-mcp-client
  *     实例（ctx.plugin），注册进全局工具层——同一项目内多会话共享同一连接；
- *     扫描与生效名按全量已知项目计算。尚未聚焦时，项目层只给「有活跃会话 ∪
- *     进程 cwd」的项目装载，离开后宽限 5 分钟再卸载。一旦用户聚焦某个工作区
- *     （agent/created、session/created、session/event），项目层只保留这一处，
- *     其它工作区立刻卸载，避免全局工具层把它们泄漏给当前会话；条目与 watcher
- *     保留。用户层仍宿主级常驻一条；
+ *     已知项目的 MCP 在插件运行期间保持装载，切换焦点只影响界面。
  *   - 生效名：原始 serverName 在整个目录（全局行 + 全部项目行）中唯一时保持
- *     原名；否则按 model.effectiveServerNames 规则改名（确定性、与装载顺序
- *     无关），避免 dsh-mcp-client 按进程根的 serverName 预留冲突；
+ *     原名；否则按 model.effectiveServerNames 规则改名，避免 dsh-mcp-client
+ *     按进程根的 serverName 预留冲突。已挂载 Eager 的生效名经 retained 优先
+ *     保留（宿主全局名占用除外），新冲突行才改名，因此生效名依赖挂载历史、
+ *     不重挂在线实例；
+ *   - 会话就绪：新建会话在 agent/created 串行返回前等待其可见 Eager 就绪
+ *     （≤20s），首条模型请求即可见工具；启动恢复 replay 不等待。等待不能放
+ *     agent/pre-step——宿主在那之前已冻结本步工具/提示词快照；
  *   - 会话可见性：agent 创建时按其会话原始项目（`session.header.cwd`）解析
  *     项目，对该 agent 层应用 tools.restrict({ deny })，deny 掉「除本会话项目外
  *     的全部项目服务器」；目录变化（项目文件增删改、新 agent、装载 settle）都会
@@ -41,11 +42,12 @@
  * 缺失即跳过该条目。
  */
 import chokidar from "chokidar";
+import { setTimeout as wait } from "node:timers/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { access, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { Context } from "@deepseek-ai/cordis";
-import * as mcpClient from "@deepseek-ai/dsh-mcp-client";
+import type { McpClientHost, McpConnectionStatusHandle, McpServerInstance } from "@deepseek-ai/dsh-mcp-client";
 import { PROJECT_MCP_UPDATED_EVENT } from "./service.js";
 import { extractManagedRows, readPatchFile, updateManagedRows, withPatchLock, MCP_PLUGIN_NAME, type PatchRow } from "./mcp-file.js";
 import {
@@ -59,6 +61,7 @@ import {
   profileMcpJsonFile,
   profileMcpYmlFile,
   projectDiagFile,
+  projectTrustFile,
   userLayerPathsIn,
   type UserLayerPaths
 } from "./dsh-paths.js";
@@ -91,10 +94,28 @@ import {
   toOfficialConfig,
   toPatchRow,
   toolFilterFromConfig,
+  mcpLoadingModeSchema,
+  type McpLoadingMode,
   type McpScopeInfo,
   type McpServerView
 } from "./model.js";
-import { mcpToolBudgetStats, mcpToolCount, parseToolBudgetWarn, schemaToolId } from "./status.js";
+import { listedToolDefinitions, mcpToolBudgetStats, mcpToolCount, parseToolBudgetWarn, readToolDefinitions, schemaToolId } from "./status.js";
+import {
+  emptyTrustDocument,
+  isTrustedIn,
+  readTrustFile,
+  setTrustedIn,
+  trustSignature,
+  updateTrustFile,
+  type ProjectTrustMode,
+  type TrustDocument
+} from "./trust.js";
+import { LazyConnections } from "./lazy/connection.js";
+import { LAZY_TOOL_NAMES, isLazyToolName, registerLazyTools, type LazyMount } from "./lazy/proxies.js";
+import { contextCostSignature, isCodeModeTools, mcpContextCost, mcpResultCost, resultCostSignature, type McpContextCost, type McpResultCost } from "./context-cost.js";
+
+const EAGER_STARTUP_WAIT_MS = 20_000;
+const EAGER_STARTUP_POLL_MS = 100;
 
 const delay = (ms: number) => new Promise<void>((resolvePromise) => setTimeout(resolvePromise, ms));
 
@@ -144,8 +165,10 @@ export function phaseToFiberPhase(phase: ProjectServerPhase): "loading" | "activ
 
 /**
  * serverName 集合 → 这批服务器当前注册的精确工具名（`mcp__<server>__*`）。
- * tools.restrict 的 deny 只认已注册的具体工具名（传 unknown names 会报错），不能直接给 serverName；
+ * tools.restrict 的 deny 按精确名匹配：宿主只校验 allow 里的未知名，deny 接受任意名，
+ * 未注册的名字被静默忽略而非报错，所以必须先展开成当前注册的工具名，不能直接给 serverName；
  * 装载尚未 settle 时会漏几个工具，靠下一次 sweep 补上。
+ * （dsh 0.3.0-rc.5 与 0.4.0-rc.1 的 dsh-tools/src/index.ts restrict() 逐字相同。）
  */
 function expandToToolNames(serverNames: Iterable<string>, toolIds: string[]): string[] {
   const out: string[] = [];
@@ -154,6 +177,53 @@ function expandToToolNames(serverNames: Iterable<string>, toolIds: string[]): st
     out.push(...toolIds.filter((id) => id.startsWith(prefix)));
   }
   return out;
+}
+
+const MCP_RESOURCE_TOOLS = new Set(["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]);
+
+interface McpPromptPresentation {
+  sections: { name: string; text: string; interpolate?: boolean }[];
+}
+
+// 镜像宿主提示词形态（升级宿主时须对拍）：instructions 小节名 `mcp:<生效名>` 来自
+// @deepseek-ai/dsh-mcp-client；`mcp-resource-servers` 小节文案来自
+// @deepseek-ai/dsh-mcp-resources，形如 “…server argument: [\"a\",\"b\"].”。
+// 正则失配时整段丢弃（fail-closed）：宁可少展示，不泄漏别的工作区的服务器。
+function filterMcpPrompt<T extends McpPromptPresentation>(prompt: T, hidden: Set<string>): T {
+  if (hidden.size === 0) return prompt;
+  const sections = prompt.sections.flatMap((section) => {
+    if (section.name.startsWith("mcp:") && hidden.has(section.name.split(":")[1])) return [];
+    if (section.name !== "mcp-resource-servers") return [section];
+
+    // The host resource section ends with a JSON array of effective server names.
+    const match = /^(.*: )(\[.*\])\.$/s.exec(section.text);
+    if (match === null) return [];
+    let names: string[];
+    try {
+      names = JSON.parse(match[2]);
+      if (!Array.isArray(names) || names.some((name) => typeof name !== "string")) return [];
+    } catch {
+      return [];
+    }
+    const visible = names.filter((name) => !hidden.has(name));
+    if (visible.length === 0) return [];
+    return [{ ...section, text: match[1] + JSON.stringify(visible) + "." }];
+  });
+  return { ...prompt, sections };
+}
+
+/** fail-closed 兜底期间的模型告知：成因简述 + 恢复路径。不含原始错误文本，避免泄漏别的工作区的工具名。 */
+function protectionNoticeText(attempts: number, retryLimit: number): string {
+  const recovery = attempts <= retryLimit
+    ? "A background retry restores precise visibility automatically within seconds."
+    : "Automatic retries are exhausted. Ask the user to edit any MCP configuration file or open a new session to trigger a refresh.";
+  return [
+    "## MCP protection state",
+    "",
+    "Applying this session's MCP tool-visibility filter failed (the host rejected the restriction, e.g. a registry conflict), so all mcp__* tools are temporarily denied for this session to prevent cross-workspace access. Lazy proxies (mcp_search / mcp_describe / mcp_call), if present, keep their own per-session checks.",
+    recovery,
+    "Do not call mcp__* tools while this notice is present, and tell the user about this state if MCP tools are needed."
+  ].join("\n");
 }
 
 /** 一个已装载（或装载中）的 MCP 服务器的运行时状态。 */
@@ -167,7 +237,11 @@ export interface ProjectServerState {
   row: PatchRow;
   /** 行来源（遮蔽优先序见模块注释）；旧调用方可缺省。 */
   source?: McpRowSource;
-  fiber?: any;
+  /** Eager 挂载实例；Lazy 行由 lazy 持有连接。 */
+  instance?: McpServerInstance;
+  /** 不依赖当前工具根的连接状态。 */
+  status?: McpConnectionStatusHandle;
+  lazy?: LazyConnections;
   phase: ProjectServerPhase;
   error?: string;
 }
@@ -195,6 +269,19 @@ export interface ProjectFileState {
   source?: McpRowSource;
 }
 
+/**
+ * workspace 信任状态（`projectMcp.trustState()` 的返回值）。
+ * `inherit` 模式下 `required` 为 false 且 `trusted` 恒为 true。
+ */
+export interface ProjectTrustState {
+  mode: ProjectTrustMode;
+  /** 是否处于 `allowlist` 模式（只有这时 `trusted` 才有意义）。 */
+  required: boolean;
+  trusted: boolean;
+  /** 信任表路径（`<dshHome>/mcp-trust.json`），展示与排查用。 */
+  store: string;
+}
+
 export interface ProjectMcpRegistryOptions {
   /** 全局（profile patch）已装载 mcp-client 行的 serverName，用于生效名冲突判定。 */
   globalNames: () => Promise<string[]>;
@@ -209,12 +296,12 @@ export interface ProjectMcpRegistryOptions {
   healthRemountBackoffMs?: number;
   /** 健康重挂次数上限；缺省 `HEALTH_REMOUNT_LIMIT`。 */
   healthRemountLimit?: number;
+  /** fail-closed 兜底的链外重试退避（测试注入）；缺省 `FALLBACK_RETRY_DELAYS_MS`。 */
+  fallbackRetryDelaysMs?: number[];
   /** 配置文件指纹（测试注入）；缺省 `fs.stat`。返回 `null` 视为缺失。 */
   statFile?: (path: string) => Promise<{ mtimeMs: number; size: number } | null>;
   /** 工具预算告警阈值（测试注入）；缺省读 `DSH_MCP_TOOL_BUDGET_WARN`。 */
   toolBudget?: { maxTools: number; maxBytes: number };
-  /** 无会话后卸载宽限（毫秒）；缺省 `UNMOUNT_GRACE_MS`（5 分钟）。测试注入。 */
-  unmountGraceMs?: number;
   /** 打开配置文件的宿主动作（配套 UI 的「打开配置文件」按钮）；缺省时该按钮不可用。 */
   openPath?: (path: string) => void | Promise<void>;
   /**
@@ -222,7 +309,19 @@ export interface ProjectMcpRegistryOptions {
    * 靠它在运行中发现新工作区。`0` 或未设置则不启定时器（测试缺省关闭）。
    */
   liveWatchMs?: number;
+  /**
+   * 项目层信任模式（`index.ts` 已把 `DSH_MCP_PROJECT_TRUST` 与插件 Config 合成为
+   * 一个值）。`inherit` 缺省：与旧行为一致，总是读取项目文件；`allowlist`：只读
+   * `$DSH_HOME/mcp-trust.json` 里记录的 workspace，其余连文件都不读。
+   */
+  projectTrust?: ProjectTrustMode;
+  /** 测试或嵌入时可直接提供宿主。 */
+  mcpHost?: ManagedMcpHost;
+  /** 由 registry 在其隔离后的 mountContext 上构造 McpClientHost（含 tools 注册追踪与 mcpClientHost 隔离）。 */
+  createMcpHost?: (hostCtx: Context) => ManagedMcpHost;
 }
+
+type ManagedMcpHost = Pick<McpClientHost, "validate" | "mount">;
 
 interface ProjectEntry {
   projectRoot: string;
@@ -366,21 +465,31 @@ export function projectMcpJsonFile(projectRoot: string): string {
 }
 
 /**
+ * 会作为项目层读取的配置路径。与用户层同一文件的路径不算（家目录本身是工作区时
+ * `<home>/.dsh/mcp.yml` 就是用户层）。`includeMcpJson` 为 false 时不含 `.mcp.json`
+ * （`DSH_MCP_IGNORE_MCP_JSON=1`）。只列路径，不 stat、不读内容。
+ */
+export function projectLayerConfigPaths(
+  projectRoot: string,
+  userPaths: { mcpYml: string; mcpJson: string },
+  includeMcpJson: boolean
+): string[] {
+  const paths: string[] = [];
+  const ymlPath = projectMcpFile(projectRoot);
+  const jsonPath = projectDshJsonFile(projectRoot);
+  if (!isSameFilePath(ymlPath, userPaths.mcpYml)) paths.push(ymlPath);
+  if (!isSameFilePath(jsonPath, userPaths.mcpJson)) paths.push(jsonPath);
+  if (includeMcpJson) paths.push(projectMcpJsonFile(projectRoot));
+  return paths;
+}
+
+/**
  * 会话的原始项目目录。dsh 0.2.1 起 header.cwd 在会话创建后不变；
  * 当前执行目录在 working-directory 投影里，不从这里读。
  */
-function cwdOfSessionRecord(value: any): string | undefined {
-  const cwd = value?.header?.cwd ?? value?.session?.header?.cwd ?? value?.cwd;
+function cwdOfSessionRecord(value: { header: { cwd?: string } }): string | undefined {
+  const cwd = value.header.cwd;
   return typeof cwd === "string" && cwd !== "" ? cwd : undefined;
-}
-
-/** 会话列表当前选中项的 cwd。id 只在这份列表的 byId 里解析，不另查正在恢复的会话。 */
-function cwdOfListedSession(current: unknown, listed: any): string | undefined {
-  if (typeof current === "string") {
-    if (current === "") return undefined;
-    return cwdOfSessionRecord(listed?.byId?.[current]);
-  }
-  return cwdOfSessionRecord(current);
 }
 
 function normalizePathKey(path: string): string {
@@ -432,8 +541,8 @@ export const GLOBAL_SCOPE_KEY = "\u0000global";
 export const HEALTH_REMOUNT_LIMIT = 3;
 /** 0 工具去抖与两次重挂之间的缺省退避（毫秒）。测试可经 options 注入 0。 */
 export const HEALTH_REMOUNT_BACKOFF_MS = 5_000;
-/** 项目无活跃会话且不是进程 cwd 之后，再卸载其服务器的缺省宽限。 */
-export const UNMOUNT_GRACE_MS = 5 * 60 * 1000;
+/** fail-closed 兜底的链外重试退避；用尽后保留保护通知，等手动触发恢复。 */
+export const FALLBACK_RETRY_DELAYS_MS = [500, 2_000, 5_000];
 
 /** 服务身份键。口径在 `serviceIdentityKeyOf`，设置页用同一函数，避免异名同命令只在装载器折叠。 */
 function serviceIdentityKey(item: SourcedRow): string | undefined {
@@ -562,6 +671,16 @@ function buildScanDiag(input: {
   return payload;
 }
 
+/** 连续对账不重复追加同一条未信任事件；中间插入过其它事件后再被拦住时仍记一条。 */
+function isRepeatUntrustedEvent(events: Record<string, unknown>[], event: Record<string, unknown>): boolean {
+  if (event.kind !== "untrusted") return false;
+  return events.at(-1)?.kind === "untrusted";
+}
+
+export function untrustedDiagMessage(projectRoot: string): string {
+  return `工作区未受信任（projectTrust=allowlist），未读取项目层 MCP 配置。信任后自动重载：dsh-mcp trust "${projectRoot}"`;
+}
+
 function jsonIssueNotes(result: JsonReadResult): string[] {
   return [...result.entryErrors, ...(result.formatHint === undefined ? [] : [result.formatHint])];
 }
@@ -654,7 +773,15 @@ export interface DiagSummary {
   mounted: number;
   skippedByReason: Record<string, number>;
   unhealthy: DiagUnhealthy[];
-  /** 宽限卸载的行（不是故障；`status` 打成「未装载（无会话）」）。 */
+  /**
+   * 工作区级拦截：`allowlist` 下该工作区未受信任，且磁盘上存在项目层配置文件。
+   * 这些文件没有被读取，所以这里不按服务器名计数；`rows` 为 0。
+   */
+  untrusted?: boolean;
+  /**
+   * 只读兼容：仅旧版诊断文件（按需挂载时代的宽限卸载）可能带这一项，当前实现
+   * 不再产生；`dsh-mcp status` 仍会为旧文件打印。不要新增写入方。
+   */
   idle?: string[];
   toolBudget?: { name: string; tools: number; bytes: number }[];
 }
@@ -690,6 +817,7 @@ function parseUnhealthyList(raw: unknown): DiagUnhealthy[] {
   return unhealthy;
 }
 
+/** 只服务旧版诊断文件：当前摘要不再写 `idle`，读到就原样带出给 `status`。 */
 function parseIdleNames(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const idle: string[] = [];
@@ -730,6 +858,7 @@ function parseDiagSummary(raw: unknown): DiagSummary | undefined {
     mounted: raw.mounted,
     skippedByReason: parseSkippedByReason(raw.skippedByReason),
     unhealthy: parseUnhealthyList(raw.unhealthy),
+    ...(raw.untrusted === true ? { untrusted: true } : {}),
     ...(idle.length > 0 ? { idle } : {}),
     ...(toolBudget === undefined ? {} : { toolBudget })
   };
@@ -746,6 +875,7 @@ export interface McpWriteTarget {
 /** 添加对话框收集的字段。cwd 由写入位置决定：项目层 "."，用户层与 profile 层空串。 */
 export interface McpAddDraft {
   serverName: string;
+  mode?: McpLoadingMode;
   transport: "stdio" | "streamable-http";
   command?: string;
   args?: string[];
@@ -775,6 +905,7 @@ function inputFromAddDraft(source: McpRowSource, draft: McpAddDraft): unknown {
     return {
       serverName,
       transport: "stdio",
+      mode: draft.mode,
       command: typeof draft.command === "string" ? draft.command.trim() : "",
       args,
       ...(env === undefined ? {} : { env }),
@@ -786,6 +917,7 @@ function inputFromAddDraft(source: McpRowSource, draft: McpAddDraft): unknown {
     return {
       serverName,
       transport: "streamable-http",
+      mode: draft.mode,
       url: typeof draft.url === "string" ? draft.url.trim() : "",
       ...(headers === undefined ? {} : { headers })
     };
@@ -799,6 +931,7 @@ function inputFromAddDraft(source: McpRowSource, draft: McpAddDraft): unknown {
 export class ProjectMcpRegistry {
   private readonly ctx: any;
   private readonly providers: ProjectMcpRegistryOptions;
+  private readonly mcpHost: ManagedMcpHost;
 
   /** projectKey → 项目条目（含已装载服务器）。 */
   private readonly projects = new Map<string, ProjectEntry>();
@@ -810,8 +943,11 @@ export class ProjectMcpRegistry {
   private effective = new Map<string, string>();
   /** agent id → 其会话项目 key（undefined 表示无项目）。 */
   private readonly agentProjects = new Map<string, string | undefined>();
+  private applyingRestrictions = false;
   /** agent id → 当前 restrict 的 disposer。 */
   private readonly restrictions = new Map<string, () => void>();
+  /** 处于 fail-closed 兜底的会话：agent id → 成因与链外重试状态。成功 sweep 或释放 agent 时清除。 */
+  private readonly restrictionFallbacks = new Map<string, { cause: string; attempts: number; timer?: ReturnType<typeof setTimeout> }>();
 
   private watcher?: ReturnType<typeof chokidar.watch>;
   private watchedFiles: string[] = [];
@@ -866,10 +1002,24 @@ export class ProjectMcpRegistry {
    */
   private readonly warnGates = new Map<string, string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
-  /** 无会话宽限期到期后补一次对账（注入 `now` 时由测试自行 reconcileNow）。 */
-  private graceTimer: ReturnType<typeof setTimeout> | undefined;
   private chain: Promise<void> = Promise.resolve();
   private disposed = false;
+  /** 项目层信任模式（构造时已解析）。`inherit` 时信任门恒开。 */
+  private readonly projectTrustMode: ProjectTrustMode;
+  /** 本轮对账读到的信任表；`allowlist` 模式下 scanProject 用它判定。 */
+  private trustDoc: TrustDocument = emptyTrustDocument();
+  /** 未信任 workspace 的告警去重（projectKey）；信任后重新计。 */
+  private readonly untrustedWarned = new Set<string>();
+  /**
+   * 未信任且磁盘上存在项目层配置文件的工作区（projectKey → root）。
+   * 只记「有文件」，不记文件内容；对账跳过重读时仍用它刷新工作区级诊断。
+   */
+  private readonly untrustedDiagRoots = new Map<string, string>();
+  /**
+   * 本轮受信任扫描写出了 scan 诊断（解析失败等）的项目键。
+   * 没有 projects 条目时，用它决定是改写摘要，还是删掉遗留的 `summary.untrusted`。
+   */
+  private readonly scanDiagWritten = new Set<string>();
   /** 配置文件读取次数（scan / 用户层；测试用指纹跳过断言）。 */
   private configReadCount = 0;
   /** 上一轮对账入口的配置文件指纹；全同则跳过重读。 */
@@ -886,43 +1036,81 @@ export class ProjectMcpRegistry {
   private readonly lastScanFiles = new Map<string, ProjectScanFiles>();
   /** 上一轮用户层合并后的全局期望行（摘要按目录计，不按当前装载 Map）。 */
   private lastGlobalDesired: DesiredProjectRow[] = [];
+  private globalCatalogScanned = false;
   /** 装载行的健康巡检内存（unmount 会删掉 ProjectServerState，不能只挂在 state 上）。 */
   private readonly healthByMount = new Map<string, MountHealth>();
   /** 作用域键 → 超预算的生效名（写入 diag summary；每轮重算）。 */
   private readonly toolBudgetHits = new Map<string, { name: string; tools: number; bytes: number }[]>();
-  /** 项目离开活跃挂载集的时刻（宽限内仍保持装载）。 */
-  private readonly idleSince = new Map<string, number>();
   /** session id → 该会话 cwd 解析出的项目根。session/created 先于 agent 入列时也要能装载。 */
   private readonly sessionRoots = new Map<string, string>();
-  /**
-   * 用户当前聚焦的项目（agent/created、session/created、session/event）。
-   * 桌面端切换工作区不会 dispose 上一个会话，若继续按「全部在线会话」挂载，
-   * 全局工具层会把别的工作区的 MCP 暴露给当前会话。有焦点后只挂这一处。
-   */
+  /** 当前工作区仅用于管理页展示和写入目标。 */
   private foregroundKey: string | undefined;
   /** 已解析过的 cwd / 项目根 → projectKey。session/event 上同步切焦点，不等再次走盘。 */
   private readonly cwdKey = new Map<string, string>();
   /** projectKey → 解析时的项目根。焦点可以落在还没有配置文件的工作区上。 */
   private readonly projectRoots = new Map<string, string>();
-  /** 上一轮 sweep 见到的工具 id。切焦点时先按这份名单补 deny，再卸掉其它项目。 */
-  private lastToolIds: string[] = [];
   /** 上一轮对账结束时的在线目录签名；补扫发现变化才再对账。 */
   private liveWatchSig = "";
   private liveWatchTimer: ReturnType<typeof setInterval> | undefined;
-  /**
-   * 用户已经用消息选定工作区。冷启动那一轮校正之后也不再改写。
-   */
-  private userChoseFocus = false;
-  /** 冷启动校正已经做过，或用户已经点开工作区。之后不再用宿主可见会话改写焦点。 */
-  private hostFocusSealed = false;
   /** 构造时已经在线的 agent。它们随后的 agent/created 是冷启动重放，不改焦点。 */
   private readonly startupAgentIds = new Set<string>();
   /** 生效名 → 尚未结束的 fiber.dispose。同名重挂必须等它落地，避免预留被晚到的 dispose 清掉。 */
   private readonly nameRelease = new Map<string, Promise<void>>();
+  private disposeLazyTools?: () => void;
+  private readonly mountContext: any;
+  // PTC 根只暴露 run_code，未选根时 getAll() 还会抛错；隔离、预算与管理工具列表不能只依赖模型入口。
+  private readonly registrations = new Set<any>();
+  private readonly catalogue = { tools: { getAll: () => {
+    const definitions = new Map<string, any>();
+    for (const tool of listedToolDefinitions(this.ctx)) definitions.set(schemaToolId(tool), tool);
+    for (const tool of this.registrations) definitions.set(schemaToolId(tool), tool);
+    return [...definitions.values()];
+  } } };
+  private readonly closedLazySessions = new WeakSet<object>();
+  /** 不同浏览器可以选择不同会话，定义与结果占用的变更按会话去重。 */
+  private readonly contextUsageSignatures = new Map<string | null, string>();
+  /** 最近一次用户消息所在会话 id（仅顶层会话）；无参占用查询优先选它，而不是枚举最后一个。 */
+  private activeSessionId?: string;
+  /** 会话对象 → 该 seq 时算好的结果占用；只在日志长度变化后重算。 */
+  private readonly resultCostCache = new WeakMap<object, { seq: number; cost: McpResultCost }>();
 
   constructor(ctx: any, providers: ProjectMcpRegistryOptions) {
     this.ctx = ctx;
+    this.mountContext = typeof ctx?.isolate === "function" ? ctx.isolate("tools") : ctx;
+    if (this.mountContext !== ctx) {
+      // 只给本插件的 MCP 子实例提供注册入口，不替换宿主服务。先记目录，再转发：
+      // register 同步触发 tools/change，此时其他工作区必须已能展开 deny。
+      this.mountContext.provide("tools", {
+        register: (definition: any) => {
+          this.registrations.add(definition);
+          try {
+            const unregister = ctx.tools.register(definition);
+            return () => {
+              this.registrations.delete(definition);
+              unregister();
+            };
+          } catch (error) {
+            this.registrations.delete(definition);
+            throw error;
+          }
+        }
+      });
+    }
     this.providers = providers;
+    // 隔离 mcpClientHost：避免在 Desktop/Web 下与官方 McpServerManager 冲突，
+    // 同时保留 mountContext 对 tools.register 的完整追踪。
+    if (providers.mcpHost !== undefined) {
+      this.mcpHost = providers.mcpHost;
+    } else if (typeof providers.createMcpHost === "function") {
+      const hostCtx = typeof this.mountContext?.isolate === "function"
+        ? this.mountContext.isolate("mcpClientHost")
+        : this.mountContext;
+      this.mcpHost = providers.createMcpHost(hostCtx);
+    } else {
+      this.mcpHost = this.ctx?.mcpHost;
+    }
+    if (this.mcpHost === undefined) throw new Error("ProjectMcpRegistry requires an McpClientHost");
+    this.projectTrustMode = providers.projectTrust ?? "inherit";
 
     // dsh 0.2 的 agent/created 带 source（startup|resume|clear|compact），覆盖原 session-start 的补扫。
     // global：事件经会话作用域 carrier 派发，非 global 的监听可能被过滤掉，运行中新开的工作区就永远不会对账。
@@ -937,24 +1125,29 @@ export class ProjectMcpRegistry {
       if (agent?.session === undefined && agent?.id === undefined) return;
       const id = typeof agent?.id === "string" ? agent.id : undefined;
       const replay = id !== undefined && this.startupAgentIds.delete(id);
-      // serial 的 agent/created 会等这个 Promise：对账和 deny 落定后再开始这一回合，
-      // 避免模型先看到上一个工作区的工具。
-      return this.enqueue(async () => {
-        if (replay) {
-          await this.rememberAgent(agent, false);
-        } else {
-          await this.rememberAgent(agent, true);
-          this.hostFocusSealed = true;
-        }
-        await this.reconcileAll();
-      }).catch((error) => {
-        this.ctx.logger.warn(`项目 MCP 后台任务失败：${error instanceof Error ? error.message : String(error)}`);
+      // DSH waits for agent/created. Apply isolation before returning, while
+      // mount replacement and diagnostics continue on the reconciliation queue.
+      const ready = this.prepareAgent(agent, !replay).catch((error) => {
+        this.ctx.logger.warn(`会话 MCP 隔离准备失败：${error instanceof Error ? error.message : String(error)}`);
       });
+      this.schedule(async () => {
+        await ready;
+        await this.reconcileAll();
+      });
+      // 宿主在 agent/pre-step 之前就已冻结本步的工具与提示词快照，在那里等待
+      // 无法让首条请求看到等待期间挂载的工具。等待放在这里：新建会话的首条模型
+      // 请求即可见其 Eager 工具；启动恢复（replay）不等待，避免拖慢冷启动。
+      if (replay) return ready;
+      return ready.then(() => this.waitForVisibleEager(agent, payload?.signal));
     }, watchOpts);
     ctx.on("agent/disposed", (payload: any) => {
       const agent = payload?.agent ?? payload;
       if (agent === undefined) return;
       this.releaseAgent(agent);
+      // Session-backed agents may be replaced while their session stays open.
+      if (this.sessionIdOf(agent.session) === undefined && typeof agent.id === "string") {
+        this.releaseLazySession(agent.id);
+      }
       this.schedule(async () => {
         await this.reconcileAll();
       });
@@ -962,13 +1155,18 @@ export class ProjectMcpRegistry {
     ctx.on("session/created", (session: any) => {
       this.schedule(async () => {
         await this.rememberSession(session);
-        this.hostFocusSealed = true;
         await this.reconcileAll();
       });
     }, watchOpts);
     ctx.on("session/disposed", (session: any) => {
       const id = this.sessionIdOf(session);
-      if (id !== undefined) this.sessionRoots.delete(id);
+      if (id !== undefined) {
+        this.sessionRoots.delete(id);
+        this.contextUsageSignatures.delete(id);
+        this.closedLazySessions.add(session);
+        this.releaseLazySession(id);
+        if (this.activeSessionId === id) this.activeSessionId = undefined;
+      }
       this.schedule(async () => {
         await this.reconcileAll();
       });
@@ -978,32 +1176,64 @@ export class ProjectMcpRegistry {
     // 否则刚进入的工作区会整段会话都装不上 MCP，直到那段后台任务结束。
     ctx.on("session/event", (session: any, event: any) => {
       if (event?.type !== "user/message") return;
-      this.onSessionActivity(session);
+      this.onSessionActivity(session, event);
+    }, watchOpts);
+    // 工具目录 / 上下文窗口在请求头变化时更新；工具结果在写入 surface 时更新，
+    // 压缩/裁剪改写结果时同样更新。变没变再按签名判一次，避免每一步都惊动页面。
+    ctx.on("session/event", (session: any, event: any) => {
+      const type = event?.type;
+      // 压缩把旧结果替换成摘要时事件类型是 user/message（surfaceOp.replace）；
+      // 只按 tool/result 监听会漏掉这次结果集缩小，标签要等下一次请求才更新。
+      const replacing = event?.surfaceOp?.op === "replace";
+      if (type !== "request/header" && type !== "request/context"
+        && type !== "tool/result" && type !== "compaction/summary" && type !== "compaction/prune"
+        && !replacing) return;
+      this.emitContextUsageIfChanged(this.sessionIdOf(session));
+    }, watchOpts);
+    ctx.on("tools/change", () => this.sweepRestrictions(), watchOpts);
+    ctx.on("system-prompt/assemble", async (
+      _assembly: McpPromptPresentation,
+      context: { scope?: { id?: string } },
+      next: () => Promise<McpPromptPresentation>
+    ) => {
+      const hidden = this.hiddenServersFor(this.projectOf(context.scope));
+      const filtered = filterMcpPrompt(await next(), hidden);
+      const scopeId = context.scope?.id;
+      const fallback = scopeId === undefined ? undefined : this.restrictionFallbacks.get(scopeId);
+      if (fallback === undefined) return filtered;
+      // 兜底期间告知模型成因与恢复路径；不含原始错误文本（可能带别的工作区的工具名）。
+      return { ...filtered, sections: [...filtered.sections, { name: "mcp-protection-notice", text: protectionNoticeText(fallback.attempts, this.fallbackRetryDelays().length) }] };
+    }, watchOpts);
+    ctx.on("tools/pre-execute", (
+      exec: { name: string; arguments?: { server?: string }; agent?: { id?: string } },
+      next: () => Promise<unknown>
+    ) => {
+      const server = exec.arguments?.server;
+      if (MCP_RESOURCE_TOOLS.has(exec.name) && typeof server === "string"
+          && this.hiddenServersFor(this.projectOf(exec.agent)).has(server)) {
+        return Promise.resolve({ kind: "deny", reason: "MCP resource server is unavailable in this session" });
+      }
+      return next();
     }, watchOpts);
     this.armLiveWatch();
 
     // 插件热更重载时已存在的会话也要覆盖。
-    this.schedule(async () => {
-      for (const agent of this.liveAgents()) {
-        this.agentProjects.set(agent.id, await this.resolveProject(agent));
-      }
-      if (!this.hostFocusSealed) await this.alignForegroundToHost();
-      this.hostFocusSealed = true;
-      await this.reconcileAll();
-    });
+    this.schedule(() => this.reconcileAll());
 
     ctx.effect(() => () => this.disposeRuntime(), "dsh-project-mcp-manager: project mcp registry");
   }
 
   private disposeRuntime(): void {
     this.disposed = true;
+    // Map 迭代允许删除当前键：直接遍历即可逐个清掉定时器与状态，无需数组快照。
+    for (const id of this.restrictionFallbacks.keys()) this.clearRestrictionFallback(id);
     if (this.timer !== undefined) clearTimeout(this.timer);
     if (this.liveWatchTimer !== undefined) clearInterval(this.liveWatchTimer);
-    if (this.graceTimer !== undefined) clearTimeout(this.graceTimer);
     if (this.watcher !== undefined) void this.watcher.close().catch(() => {});
     if (this.userWatcher !== undefined) void this.userWatcher.close().catch(() => {});
     this.disposeRestrictions();
-    this.disposeMountedFibers();
+    this.disposeLazyTools?.();
+    this.disposeMountedInstances();
     this.suppressedGlobals.clear();
   }
 
@@ -1018,20 +1248,21 @@ export class ProjectMcpRegistry {
     this.restrictions.clear();
   }
 
-  private disposeServerFibers(servers: Map<string, ProjectServerState>): void {
+  private disposeServerInstances(servers: Map<string, ProjectServerState>): void {
     for (const state of servers.values()) {
+      void state.lazy?.dispose();
       try {
-        state.fiber?.dispose();
+        state.instance?.dispose();
       } catch {
         // fiber 随插件 ctx 一并销毁
       }
     }
   }
 
-  private disposeMountedFibers(): void {
-    for (const entry of this.projects.values()) this.disposeServerFibers(entry.servers);
+  private disposeMountedInstances(): void {
+    for (const entry of this.projects.values()) this.disposeServerInstances(entry.servers);
     this.projects.clear();
-    this.disposeServerFibers(this.globalServers);
+    this.disposeServerInstances(this.globalServers);
     this.globalServers.clear();
   }
 
@@ -1108,6 +1339,13 @@ export class ProjectMcpRegistry {
     return typeof id === "string" && id !== "" ? id : undefined;
   }
 
+  private releaseLazySession(id: string): void {
+    for (const state of this.globalServers.values()) state.lazy?.release(id);
+    for (const project of this.projects.values()) {
+      for (const state of project.servers.values()) state.lazy?.release(id);
+    }
+  }
+
   private async rememberSession(session: any, focus = true): Promise<void> {
     const id = this.sessionIdOf(session);
     const cwd = session?.header?.cwd;
@@ -1120,6 +1358,52 @@ export class ProjectMcpRegistry {
     } catch {
       // 目录不可解析：不占挂载集
     }
+  }
+
+  private async waitForVisibleEager(agent: { id?: string }, signal?: AbortSignal): Promise<void> {
+    const deadline = performance.now() + EAGER_STARTUP_WAIT_MS;
+    while (!this.disposed && this.liveAgents().includes(agent) && this.hasPendingVisibleEager(this.projectOf(agent))) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) break;
+      // 有意的串行轮询（Sonar typescript:S9382）：等待必须逐步推进，不能并行化。
+      await wait(Math.min(remaining, EAGER_STARTUP_POLL_MS), undefined, { signal });
+    }
+    signal?.throwIfAborted();
+  }
+
+  private hasPendingVisibleEager(project: string | undefined): boolean {
+    if (!this.globalCatalogScanned) return true;
+    const suppressed = project === undefined ? undefined : this.suppressedGlobals.get(project);
+    const shared = this.lastGlobalDesired.filter(({ rawName }) => !suppressed?.has(rawName));
+    if (this.hasPendingEager(GLOBAL_SCOPE_KEY, shared, this.globalServers)) return true;
+    if (project === undefined) return false;
+    const local = this.lastScanDesired.get(project);
+    return local === undefined || this.hasPendingEager(project, local.rows, this.projects.get(project)?.servers);
+  }
+
+  private hasPendingEager(
+    key: string,
+    rows: readonly DesiredProjectRow[],
+    mounted?: ReadonlyMap<string, ProjectServerState>
+  ): boolean {
+    return rows.some(({ rawName, row }) => {
+      if (row.disabled === true || row.config?.mode === "lazy") return false;
+      const state = mounted?.get(rawName);
+      if (state === undefined) return !this.skipReasons.has(key + "\0" + rawName);
+      return state.phase === "mounting" || state.phase === "unloading" || state.lazy !== undefined;
+    });
+  }
+
+  private async prepareAgent(agent: any, focus: boolean): Promise<void> {
+    await this.rememberAgent(agent, focus);
+    if (typeof agent.id !== "string" || !this.liveAgents().includes(agent)) return;
+    if (!this.agentProjects.has(agent.id)) {
+      const project = await this.resolveProject(agent);
+      if (!this.liveAgents().includes(agent)) return;
+      if (project !== undefined) this.agentProjects.set(agent.id, project);
+    }
+    this.sweepRestrictions([agent]);
+    if (focus) this.emitUpdated();
   }
 
   private async rememberAgent(agent: any, focus = false): Promise<void> {
@@ -1157,15 +1441,14 @@ export class ProjectMcpRegistry {
     return undefined;
   }
 
-  /**
-   * 用户刚在这个会话里写下一条消息。cwd 已经解析过就当场把其它项目的服务器拆掉，
-   * 不等对账链；第一次见到的目录仍走异步解析。调用方必须先确认这是 user/message。
-   */
-  private onSessionActivity(session: any): void {
+  /** 用户消息更新管理页焦点。首次见到的目录还需要发现配置。 */
+  private onSessionActivity(session: any, event?: any): void {
+    const activeChanged = this.recordActiveSession(session, this.sessionIdOf(session), event);
     const cwd = session?.header?.cwd;
-    if (typeof cwd !== "string" || cwd === "") return;
-    this.userChoseFocus = true;
-    this.hostFocusSealed = true;
+    if (typeof cwd !== "string" || cwd === "") {
+      if (activeChanged) this.emitUpdated();
+      return;
+    }
     const cached = this.cwdKey.get(projectKeyOf(resolve(cwd)));
     if (cached === undefined) {
       this.schedule(async () => {
@@ -1174,53 +1457,39 @@ export class ProjectMcpRegistry {
       });
       return;
     }
-    if (cached === this.foregroundKey) return;
-    this.foregroundKey = cached;
-    this.sweepCached();
-    this.detachProjectsExcept(cached);
-    this.schedule(async () => {
-      await this.reconcileAll();
-    });
-  }
-
-  /** 用上一轮工具名单给每个在线 agent 补上 deny。切焦点时服务器还在，必须先挡住再拆。 */
-  private sweepCached(): void {
-    const groups = this.activeMountGroups();
-    for (const agent of this.liveAgents()) {
-      const project = this.agentProjects.get(agent.id);
-      const hidden = [...denySetFor(project, groups)];
-      if (project !== undefined) {
-        for (const rawName of this.suppressedGlobals.get(project) ?? []) {
-          if (this.globalServers.has(rawName)) hidden.push(rawName);
-        }
-      }
-      this.applyRestriction(agent, expandToToolNames(hidden, this.lastToolIds));
+    if (cached === this.foregroundKey) {
+      // 同一工作区里切到另一个会话：焦点键没变，但占用标签要改读新活动会话。
+      if (activeChanged) this.emitUpdated();
+      return;
     }
+    this.foregroundKey = cached;
+    this.emitUpdated();
   }
 
   /**
-   * 立刻从装载表拿掉非当前工作区的服务器（全局工具层不再看见这些名字）。
-   * dispose 记在生效名上，同名重挂要等它结束；不能在这里裸调且不等待。
+   * 记录最近的顶层活动会话，供无参占用查询优先选用。只有真正的用户回合才挪：
+   * 子代理的活动、以及压缩注入的 surface-replace（同样是 user/message）都不能
+   * 把选择从真实会话上抢走。返回活动会话是否真的变了。
    */
-  private detachProjectsExcept(keep: string): void {
-    for (const [key, entry] of this.projects) {
-      if (key === keep) continue;
-      for (const state of entry.servers.values()) {
-        entry.servers.delete(state.rawName);
-        state.phase = "unloading";
-        this.releaseFiber(state);
-      }
-      this.idleSince.delete(key);
-    }
+  private recordActiveSession(session: any, id: string | undefined, event?: any): boolean {
+    if (id === undefined) return false;
+    if (event?.surfaceOp?.op === "replace") return false;
+    const header = session?.header;
+    if (header?.origin === "subagent") return false;
+    if (typeof header?.delegationDepth === "number" && header.delegationDepth > 0) return false;
+    if (this.activeSessionId === id) return false;
+    this.activeSessionId = id;
+    return true;
   }
 
-  /** 把 fiber.dispose 串到该生效名的释放链上。后一次同名挂载会等到整条链结束。 */
-  private releaseFiber(state: ProjectServerState): void {
+  /** 0.3 McpClientHost instance disposal; retains the per-name release ordering. */
+  private releaseInstance(state: ProjectServerState): void {
     const name = state.effectiveName;
     const previous = this.nameRelease.get(name) ?? Promise.resolve();
     const current = previous.then(async () => {
       try {
-        await state.fiber?.dispose();
+        await state.lazy?.dispose();
+        await state.instance?.dispose();
       } catch {
         // fiber 已随上下文销毁
       }
@@ -1241,38 +1510,19 @@ export class ProjectMcpRegistry {
     }
   }
 
-  /**
-   * 冷启动用的可见工作区。只读会话列表上的当前选中项。
-   * `sessions.current()` 在恢复过程中指向正在恢复的会话，不能拿来校正焦点。
-   */
-  private hostVisibleCwd(): string | undefined {
+  /** Host 的 sessions.list() 只枚举在线会话，主视图的选择属于各自的浏览器。 */
+  private liveSessionCwds(): string[] {
     try {
-      const sessions = this.ctx.sessions;
-      if (sessions == null || typeof sessions !== "object") return undefined;
-      const listed = typeof sessions.list === "function" ? sessions.list() : sessions.list;
-      return cwdOfListedSession(listed?.current, listed);
+      const sessions = typeof this.ctx.get === "function" ? this.ctx.get("sessions") : this.ctx.sessions;
+      return (sessions?.list() ?? []).map(cwdOfSessionRecord).filter((cwd): cwd is string => cwd !== undefined);
     } catch {
-      return undefined;
-    }
-  }
-
-  /** 多个会话同时恢复时，可见工作区不一定是最后一条 agent/created。只在冷启动那一轮调用。 */
-  private async alignForegroundToHost(): Promise<void> {
-    if (this.userChoseFocus) return;
-    if (this.liveAgents().length < 2) return;
-    const cwd = this.hostVisibleCwd();
-    if (cwd === undefined) return;
-    try {
-      const root = await findProjectRoot(cwd);
-      this.foregroundKey = this.rememberCwdKey(cwd, root);
-    } catch {
-      // 当前会话目录不可解析：保持事件顺序决定的焦点
+      return [];
     }
   }
 
   /** 在线 agent cwd、session/created 记下的根、进程 cwd。排序后比较，发现新工作区。 */
   private async liveDirectorySignature(): Promise<string> {
-    const parts: string[] = [];
+    const parts = this.liveSessionCwds();
     for (const agent of this.liveAgents()) {
       const cwd = agent?.session?.header?.cwd;
       if (typeof cwd === "string" && cwd !== "") parts.push(cwd);
@@ -1291,25 +1541,20 @@ export class ProjectMcpRegistry {
 
   private async knownProjects(): Promise<string[]> {
     const map = new Map<string, string>();
-    const add = async (raw: string) => {
-      if (typeof raw !== "string" || raw === "") return;
-      try {
-        const project = await findProjectRoot(raw);
-        map.set(projectKeyOf(project), project);
-      } catch {
-        // 目录不可解析：忽略
-      }
-    };
-    // 项目发现：在线会话 cwd + 进程 cwd（dsh 启动目录）+ 已装载项目。
-    for (const agent of this.liveAgents()) {
-      const cwd = agent?.session?.header?.cwd;
-      if (typeof cwd === "string" && cwd !== "") await add(cwd);
-    }
-    for (const root of this.sessionRoots.values()) await add(root);
+    const directories = new Set([
+      ...this.liveAgents().map((agent) => agent?.session?.header?.cwd),
+      ...this.liveSessionCwds(),
+      ...this.sessionRoots.values()
+    ]);
     try {
-      await add(process.cwd());
+      directories.add(process.cwd());
     } catch {
       // 启动目录不可解析：忽略
+    }
+    const roots = await Promise.all([...directories].filter((cwd): cwd is string =>
+      typeof cwd === "string" && cwd !== "").map((cwd) => findProjectRoot(cwd).catch(() => undefined)));
+    for (const root of roots) {
+      if (root !== undefined) map.set(projectKeyOf(root), root);
     }
     for (const [key, entry] of this.projects) map.set(key, entry.projectRoot);
     return [...map.values()];
@@ -1506,6 +1751,9 @@ export class ProjectMcpRegistry {
       paths.mcpJson,
       ...(this.userLayer.profileYml === null ? [] : [this.userLayer.profileYml]),
       ...(this.userLayer.profileJson === null ? [] : [this.userLayer.profileJson]),
+      // allowlist 模式下 CLI 改信任表必须立刻触发对账：宿主可能长时间没有
+      // 其它文件事件，等下一次项目变更才生效会让命令行看起来「没作用」。
+      ...(this.projectTrustMode === "allowlist" ? [this.trustFilePath()] : []),
       ...(isSameFilePath(foreignPath, paths.mcpJson) ? [] : [foreignPath])
     ];
     // 排序只用于跨轮次相等性比较，须与 locale 无关保持稳定：统一走 byCodeUnit
@@ -1567,86 +1815,11 @@ export class ProjectMcpRegistry {
     return this.providers.healthRemountLimit ?? HEALTH_REMOUNT_LIMIT;
   }
 
-  private unmountGraceMs(): number {
-    return this.providers.unmountGraceMs ?? UNMOUNT_GRACE_MS;
-  }
-
   /**
-   * 尚未聚焦：有活跃会话的项目 ∪ 进程 cwd。
-   * 已聚焦：只挂当前工作区。焦点指向的项目已经不在线（会话销毁）时清掉焦点，
-   * 退回「全部在线会话」以免把一个死项目钉住。
+   * `missing` 只表示路径不存在（ENOENT / ENOTDIR，或注入的 stat 明确返回 null）。
+   * EACCES 等其它错误是 `unreadable`：不能当成文件已删除，否则未信任分支会删掉诊断。
    */
-  private async liveMountKeys(): Promise<Set<string>> {
-    const keys = new Set<string>();
-    for (const agent of this.liveAgents()) {
-      await this.rememberAgent(agent);
-      const project = this.agentProjects.get(agent.id) ?? await this.resolveProject(agent);
-      if (project !== undefined) {
-        this.agentProjects.set(agent.id, project);
-        keys.add(project);
-      }
-    }
-    for (const root of this.sessionRoots.values()) keys.add(projectKeyOf(root));
-    try {
-      keys.add(projectKeyOf(await findProjectRoot(process.cwd())));
-    } catch {
-      // 启动目录不可解析：不强制挂载
-    }
-    if (this.foregroundKey !== undefined && !keys.has(this.foregroundKey)) this.foregroundKey = undefined;
-    if (this.foregroundKey !== undefined) return new Set([this.foregroundKey]);
-    return keys;
-  }
-
-  /**
-   * 刚离开活跃集且当前仍有装载的项目记下 idle 起点；已在宽限中的保持原时间戳。
-   */
-  private touchIdleSince(live: Set<string>): void {
-    const now = this.nowMs();
-    for (const [key, entry] of this.projects) {
-      if (live.has(key)) {
-        this.idleSince.delete(key);
-        continue;
-      }
-      if (entry.servers.size > 0 && !this.idleSince.has(key)) this.idleSince.set(key, now);
-    }
-  }
-
-  private shouldKeepMounts(key: string, live: Set<string>): boolean {
-    if (live.has(key)) return true;
-    // 用户已经聚焦别的工作区：不要再宽限 5 分钟，全局工具层会在这期间继续泄漏。
-    if (this.foregroundKey !== undefined) return false;
-    const since = this.idleSince.get(key);
-    if (since === undefined) return false;
-    return this.nowMs() - since < this.unmountGraceMs();
-  }
-
-  private scheduleGraceUnmount(): void {
-    if (this.graceTimer !== undefined) {
-      clearTimeout(this.graceTimer);
-      this.graceTimer = undefined;
-    }
-    if (this.providers.now !== undefined) return;
-    const grace = this.unmountGraceMs();
-    if (grace <= 0) return;
-    const now = Date.now();
-    let delayMs: number | undefined;
-    for (const since of this.idleSince.values()) {
-      const remaining = since + grace - now;
-      if (remaining <= 0) continue;
-      if (delayMs === undefined || remaining < delayMs) delayMs = remaining;
-    }
-    if (delayMs === undefined) return;
-    this.graceTimer = setTimeout(() => {
-      this.graceTimer = undefined;
-      this.schedule(async () => {
-        await this.reconcileAll();
-      });
-    }, delayMs);
-    // 宽限 timer 同样不挡住退出（与 kick 的 150ms 防抖同口径）。
-    this.graceTimer.unref();
-  }
-
-  private async statConfigFile(path: string): Promise<{ mtimeMs: number; size: number } | "missing"> {
+  private async statConfigFile(path: string): Promise<{ mtimeMs: number; size: number } | "missing" | "unreadable"> {
     try {
       if (this.providers.statFile !== undefined) {
         const injected = await this.providers.statFile(path);
@@ -1655,13 +1828,15 @@ export class ProjectMcpRegistry {
       }
       const info = await stat(path);
       return { mtimeMs: info.mtimeMs, size: info.size };
-    } catch {
-      return "missing";
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT" || code === "ENOTDIR") return "missing";
+      return "unreadable";
     }
   }
 
   /** 已知项目的 3 个配置路径 + 用户层 3 路径（及对方全局文件）的 mtimeMs+size 指纹。 */
-  private async configFingerprintSignature(roots: string[], hostGlobalNames: string[]): Promise<string> {
+  private async configFingerprintSignature(roots: string[], hostGlobalNames: string[]): Promise<{ signature: string; unreadable: boolean }> {
     const paths = new Set<string>();
     for (const root of roots) {
       paths.add(normalizePathKey(projectMcpFile(root)));
@@ -1690,16 +1865,24 @@ export class ProjectMcpRegistry {
     ];
     // 纯只读 stat 且每轮对账都跑：并发发起，顺序仍按排序后的 paths（Promise.all 保序）。
     const stats = await Promise.all(files.map((file) => this.statConfigFile(file)));
+    let unreadable = false;
     for (let index = 0; index < files.length; index++) {
       const fp = stats[index];
       const file = files[index];
-      parts.push(fp === "missing" ? `${file}:missing` : `${file}:${Math.round(fp.mtimeMs)}:${fp.size}`);
+      if (fp === "missing") parts.push(`${file}:missing`);
+      else if (fp === "unreadable") {
+        unreadable = true;
+        parts.push(`${file}:unreadable`);
+      } else parts.push(`${file}:${Math.round(fp.mtimeMs)}:${fp.size}`);
     }
-    return parts.join("\n");
+    return { signature: parts.join("\n"), unreadable };
   }
 
   private async shouldSkipConfigReread(roots: string[], hostGlobalNames: string[]): Promise<{ skip: boolean; signature: string }> {
-    const signature = await this.configFingerprintSignature(roots, hostGlobalNames);
+    const finger = await this.configFingerprintSignature(roots, hostGlobalNames);
+    const signature = finger.signature;
+    // 读不了就不能沿用上一轮期望：权限恢复后要重新打开文件。
+    if (finger.unreadable) return { skip: false, signature };
     if (this.lastFingerprintSig === "") return { skip: false, signature };
     if (this.configEpoch !== this.lastFingerprintEpoch) return { skip: false, signature };
     for (const entry of this.projects.values()) {
@@ -1731,6 +1914,8 @@ export class ProjectMcpRegistry {
 
   /** 对账正文。成功才 emit；抛错时调用方清掉 `reconciling`，事件不发。 */
   private async reconcileAllInner(): Promise<void> {
+    // 信任表每轮重读：CLI 在宿主运行时改了文件也要生效（签名变化会作废配置指纹）。
+    await this.refreshTrust();
     const roots = await this.knownProjects();
     const hostGlobalNames = await this.providers.globalNames().catch(() => []);
     const { skip: skipReread, signature } = await this.shouldSkipConfigReread(roots, hostGlobalNames);
@@ -1740,6 +1925,7 @@ export class ProjectMcpRegistry {
 
     const globalMerged = mergeSourcedRows([this.userLayer.profileYmlRows, this.userLayer.profileRows, this.userLayer.ymlRows, this.userLayer.jsonRows]);
     this.lastGlobalDesired = globalMerged.rows;
+    this.globalCatalogScanned = true;
     const hostTaken = new Set(hostGlobalNames);
     const globalMountable = new Set(globalMerged.rows.map((row) => row.rawName).filter((rawName) => !hostTaken.has(rawName)));
 
@@ -1751,22 +1937,37 @@ export class ProjectMcpRegistry {
       names: entry.rows.map((row) => row.rawName)
     }));
     const globalNames = [...hostGlobalNames, ...globalMerged.rows.map((row) => row.rawName)];
-    this.effective = effectiveServerNames(catalogProjects, globalNames);
+    this.effective = effectiveServerNames(catalogProjects, globalNames, this.mountedEagerNames(desiredByProject));
 
-    const live = await this.liveMountKeys();
-    this.touchIdleSince(live);
-    for (const [key, entry] of desiredByProject) {
-      await this.reconcileProject(key, entry, this.shouldKeepMounts(key, live));
-    }
+    await this.refreshAgentProjects();
+    await this.clearClosedWorkspaceFocus();
+    // Mount and release operations share the host's effective server names.
+    await [...desiredByProject].reduce(
+      (pending, [key, entry]) => pending.then(() => this.reconcileProject(key, entry)),
+      Promise.resolve()
+    );
     await this.reconcileGlobals(globalMerged.rows, hostGlobalNames);
     this.prunePerProjectState(new Set(desiredByProject.keys()));
+    this.syncLazyProxies();
     await this.remountUnhealthy();
-    await this.sweepRestrictions();
+    this.sweepRestrictions();
     this.inspectToolBudgets();
     await this.writeSummaries();
-    this.scheduleGraceUnmount();
     await this.refreshWatchersAfterReconcile();
     this.emitUpdated();
+  }
+
+  private mountedEagerNames(desired: ReadonlyMap<string, { rows: DesiredProjectRow[] }>): Map<string, string> {
+    const retained = new Map<string, string>();
+    for (const [key, entry] of desired) {
+      const mounted = this.projects.get(key)?.servers;
+      for (const { rawName, row } of entry.rows) {
+        const state = mounted?.get(rawName);
+        if (state?.instance === undefined || row.disabled === true || row.config?.mode === "lazy") continue;
+        retained.set(key + "\0" + rawName, state.effectiveName);
+      }
+    }
+    return retained;
   }
 
   /** 项目扫描和缓存提交保持原有顺序；跳过重读时不提交新的指纹。 */
@@ -1839,6 +2040,23 @@ export class ProjectMcpRegistry {
    */
   private async scanProject(projectRoot: string, globalMountable: Set<string>): Promise<{ projectRoot: string; rows: DesiredProjectRow[] }> {
     const key = projectKeyOf(projectRoot);
+    // 信任门：未信任的 workspace 连配置文件都不读——stdio 行是可执行代码载体，
+    // 读取之后的每一步（解析、展开、spawn）都可能产生副作用。已经装载过的行由
+    // reconcileProject 按空期望集卸载；这里只保证不再产生新期望。
+    if (this.projectTrustMode === "allowlist" && !isTrustedIn(this.trustDoc, projectRoot)) {
+      this.suppressedGlobals.set(key, new Set());
+      // 上一次信任时留下的分文件目录必须作废：snapshot 从它拼行视图，残留行会让
+      // 管理页显示已经不存在的服务器。
+      this.lastScanFiles.delete(key);
+      // 只 stat 三个项目层文件在不在，不 readFile：有文件才留工作区级诊断，
+      // 没有文件则删掉上一份，保持零配置不留痕。
+      await this.noteUntrustedProject(key, projectRoot);
+      this.warnUntrustedOnce(key, projectRoot);
+      this.scanDiagWritten.delete(key);
+      return { projectRoot, rows: [] };
+    }
+    this.untrustedDiagRoots.delete(key);
+    this.scanDiagWritten.delete(key);
     const userPaths = this.resolveUserLayerPaths();
     // 只数 yml 来源的装载实例：用户层行同样落在 entry.servers 里，拿总数
     // 会把「纯用户层挂载」误判成「yml 装载后文件被删」，产生假 ENOENT 诊断。
@@ -1874,7 +2092,11 @@ export class ProjectMcpRegistry {
     // 诊断只记有信息量的扫描：异常，或确实解析出了项目自身配置行。干净且无配置的
     // 项目不写任何记录——用户层行落到每个项目不算该项目的事件。
     const diag = buildScanDiag({ yml, projectJson, cc, ownRows, shadowedOwnCc: merged.shadowedOwnCc, suppressed, identityShadows, shadowChanged });
-    if (diag !== null) await this.writeDiag(projectRoot, diag);
+    if (diag !== null) {
+      // 没有可装载行时 projects 不会建条目；记下这次 scan，收尾才改写摘要而不是删文件。
+      this.scanDiagWritten.add(key);
+      await this.writeDiag(projectRoot, diag);
+    }
     this.warnFileIssues(key + "\u0000json", `项目 MCP（.dsh/${JSON_MCP_FILE}，${projectRoot}）`, projectJson.fileError, jsonIssueNotes(projectJson));
     this.warnFileIssues(key + "\u0000cc", `项目 MCP（${CC_PROJECT_FILE}，${projectRoot}）`, cc.fileError, jsonIssueNotes(cc));
     this.warnInvalidToolGlobs(key + "\u0000yml", `项目 MCP（.dsh/${MCP_YML_FILE}，${projectRoot}）`, yml.rows);
@@ -1947,22 +2169,26 @@ export class ProjectMcpRegistry {
     }
   }
 
+  private pruneKeyed(
+    store: { keys(): Iterable<string>; delete(key: string): boolean },
+    knownKeys: Set<string>
+  ): void {
+    for (const key of store.keys()) {
+      if (!knownKeys.has(key)) store.delete(key);
+    }
+  }
+
   /** 逐项目状态表按本轮已知项目剪枝（projects 的保留是有意为之，见 reconcileProject）。 */
   private prunePerProjectState(knownKeys: Set<string>): void {
-    for (const key of this.suppressedGlobals.keys()) {
-      if (!knownKeys.has(key)) this.suppressedGlobals.delete(key);
-    }
-    for (const key of this.identityShadowSigs.keys()) {
-      if (!knownKeys.has(key)) this.identityShadowSigs.delete(key);
-    }
-    for (const key of this.idleSince.keys()) {
-      if (!knownKeys.has(key)) this.idleSince.delete(key);
-    }
-    for (const key of this.lastScanDesired.keys()) {
-      if (!knownKeys.has(key)) this.lastScanDesired.delete(key);
-    }
-    for (const key of this.lastScanFiles.keys()) {
-      if (!knownKeys.has(key)) this.lastScanFiles.delete(key);
+    for (const store of [
+      this.suppressedGlobals,
+      this.identityShadowSigs,
+      this.lastScanDesired,
+      this.lastScanFiles,
+      this.untrustedDiagRoots,
+      this.scanDiagWritten
+    ]) {
+      this.pruneKeyed(store, knownKeys);
     }
     this.pruneWarnGates(knownKeys);
   }
@@ -1996,7 +2222,7 @@ export class ProjectMcpRegistry {
     }
   }
 
-  private async reconcileProject(key: string, entry: { projectRoot: string; rows: DesiredProjectRow[] }, keepMounts: boolean) {
+  private async reconcileProject(key: string, entry: { projectRoot: string; rows: DesiredProjectRow[] }) {
     let project = this.projects.get(key);
     if (project === undefined) {
       // 只为「确实有行要装载」的项目建条目：否则会话/进程访问过的每个目录都会
@@ -2005,21 +2231,10 @@ export class ProjectMcpRegistry {
       if (entry.rows.length === 0) return;
       project = { projectRoot: entry.projectRoot, servers: new Map() };
       this.projects.set(key, project);
-      if (keepMounts) {
-        const names = entry.rows.map((row) => row.rawName).join("、");
-        this.ctx.logger.info?.(`项目 MCP：开始装载 ${entry.projectRoot}（${names}）`);
-      }
+      const names = entry.rows.map((row) => row.rawName).join("、");
+      this.ctx.logger.info?.(`项目 MCP：开始装载 ${entry.projectRoot}（${names}）`);
     }
-    const catalog = entry.rows;
-    const desired = keepMounts ? catalog : [];
-    await this.reconcileContainer(this.projectContainer(key, project), desired, new Set(), catalog);
-    if (!keepMounts) {
-      for (const item of catalog) {
-        if (project.servers.has(item.rawName)) continue;
-        const markKey = key + "\u0000" + item.rawName;
-        if (!this.skipReasons.has(markKey)) this.skipReasons.set(markKey, "idle");
-      }
-    }
+    await this.reconcileContainer(this.projectContainer(key, project), entry.rows);
   }
 
   /** 全局（用户层）对账：与项目数量无关，宿主级只挂一条连接。 */
@@ -2085,7 +2300,7 @@ export class ProjectMcpRegistry {
     const plan = planProjectChanges(current, desired, effectiveMap, container.key);
     // 清理死键：从未挂上（被跳过）的行若从文件里删掉，既不在 toMount 也不在
     // toUnmount，其 skipReasons 标记没人再触碰——按配置目录剪掉，不能按本轮
-    // 装载集（idle 卸载 desired=[] 时否则会把 env-missing 一并抹掉）。
+    // 装载集。
     // blocked（撞名被拒）的行保留其标记，供快照展示 skipReason。
     const catalogNames = new Set([...catalog.map((item) => item.rawName), ...blocked]);
     const markPrefix = container.key + "\u0000";
@@ -2114,6 +2329,8 @@ export class ProjectMcpRegistry {
 
   // ── 装载诊断（项目：<dshHome>/mcp-diag/<hash>.json；全局：<dshHome>/.mcp-diag.json）──
   // 不写进用户工作区。调用方只在有异常或有配置行时写入：无配置的干净项目不创建文件。
+  // allowlist 下未信任但磁盘上存在项目层文件时例外：不读取内容，只写工作区级
+  // `summary.untrusted` 与一条 `untrusted` 事件。
   // 文件形态：`{ project?, summary?, events: [...] }`（旧版纯数组读入后当作 events）。
 
   private diagHome(): string {
@@ -2149,7 +2366,7 @@ export class ProjectMcpRegistry {
           } catch {
             doc = { events: [] };
           }
-          if (event !== undefined) {
+          if (event !== undefined && !isRepeatUntrustedEvent(doc.events, event)) {
             doc.events.push({ ts: new Date().toISOString(), ...event });
             if (doc.events.length > 30) doc.events = doc.events.slice(-30);
           }
@@ -2174,30 +2391,20 @@ export class ProjectMcpRegistry {
     }
   }
 
+  /** 跳过标记全部按故障/跳过原因计入摘要；`idle` 已不再产生（见 `DiagSummary.idle`）。 */
   private collectSkipMarks(
     key: string,
-    skippedByReason: Record<string, number>,
-    idle: string[],
     addUnhealthy: (name: string, reason: string) => void
   ): void {
     const prefix = key + "\u0000";
     for (const [mark, reason] of this.skipReasons) {
-      if (!mark.startsWith(prefix)) continue;
-      const name = mark.slice(prefix.length);
-      if (reason !== "idle") {
-        addUnhealthy(name, reason);
-        continue;
-      }
-      if (idle.includes(name)) continue;
-      idle.push(name);
-      skippedByReason.idle = (skippedByReason.idle ?? 0) + 1;
+      if (mark.startsWith(prefix)) addUnhealthy(mark.slice(prefix.length), reason);
     }
   }
 
   private summarizeScope(key: string, servers: Map<string, ProjectServerState>, catalog: DesiredProjectRow[], at: string, projects?: number): DiagSummary {
     const skippedByReason: Record<string, number> = {};
     const unhealthy: DiagUnhealthy[] = [];
-    const idle: string[] = [];
     const seenUnhealthy = new Set<string>();
     const addUnhealthy = (name: string, reason: string) => {
       if (seenUnhealthy.has(name)) return;
@@ -2215,7 +2422,7 @@ export class ProjectMcpRegistry {
       if (state.phase === "active" || state.phase === "mounting") mounted += 1;
       if (state.phase === "failed") addUnhealthy(state.rawName, state.error ?? "failed");
     }
-    this.collectSkipMarks(key, skippedByReason, idle, addUnhealthy);
+    this.collectSkipMarks(key, addUnhealthy);
     return {
       at,
       ...(projects === undefined ? {} : { projects }),
@@ -2223,27 +2430,26 @@ export class ProjectMcpRegistry {
       mounted,
       skippedByReason,
       unhealthy,
-      ...(idle.length > 0 ? { idle } : {}),
       ...(this.toolBudgetHits.get(key)?.length ? { toolBudget: this.toolBudgetHits.get(key) } : {})
     };
   }
 
   private async writeSummaries(): Promise<void> {
     const at = new Date().toISOString();
+    // 诊断写盘有意逐工作区串行：避免多工作区同时竞争文件锁与原子 rename，并保持告警日志顺序稳定。
     for (const [key, entry] of this.projects) {
-      const catalog = this.lastScanDesired.get(key)?.rows ?? [];
-      const summary = this.summarizeScope(key, entry.servers, catalog, at);
-      const path = projectDiagFile(this.diagHome(), entry.projectRoot);
-      await this.removeLegacyProjectDiag(entry.projectRoot);
-      if (summary.rows === 0 && summary.unhealthy.length === 0 && (summary.idle?.length ?? 0) === 0) {
-        try {
-          await readFile(path);
-        } catch {
-          continue;
-        }
-      }
-      await this.writeDiagAt(path, undefined, summary, entry.projectRoot);
+      const blocked = this.untrustedDiagRoots.has(key);
+      const catalog = blocked ? [] : (this.lastScanDesired.get(key)?.rows ?? []);
+      await this.writeProjectDiagSummary(entry.projectRoot, key, entry.servers, catalog, at);
     }
+    // 从未装载过的未信任工作区没有 projects 条目，但仍要留下工作区级诊断。
+    for (const [key, projectRoot] of this.untrustedDiagRoots) {
+      if (this.projects.has(key)) continue;
+      await this.writeProjectDiagSummary(projectRoot, key, new Map(), [], at);
+    }
+    // 信任后或 inherit 下，0 行且从未进 projects 的工作区不在上面两个集合里。
+    // 有解析失败就改写成非 untrusted 摘要；否则删掉遗留的 summary.untrusted。
+    await this.settleTrustedEmptyDiags(at);
     const globalSummary = this.summarizeScope(GLOBAL_SCOPE_KEY, this.globalServers, this.lastGlobalDesired, at, this.projects.size);
     const userHasContent = this.userLayer.ymlRows.length + this.userLayer.jsonRows.length + this.userLayer.profileRows.length + this.userLayer.profileYmlRows.length > 0
       || this.userLayer.ymlError !== null
@@ -2251,7 +2457,7 @@ export class ProjectMcpRegistry {
       || this.userLayer.profileYmlError !== null
       || this.userLayer.profileError !== null;
     const globalPath = join(dirname(this.resolveUserLayerPaths().mcpYml), DIAG_FILE);
-    if (globalSummary.rows === 0 && globalSummary.unhealthy.length === 0 && (globalSummary.idle?.length ?? 0) === 0 && !userHasContent) {
+    if (globalSummary.rows === 0 && globalSummary.unhealthy.length === 0 && !userHasContent) {
       try {
         await readFile(globalPath);
       } catch {
@@ -2261,13 +2467,77 @@ export class ProjectMcpRegistry {
     await this.writeDiagAt(globalPath, undefined, globalSummary);
   }
 
+  /**
+   * 受信任（或 inherit）且没有 projects 条目的工作区：清掉「已拦截」残留。
+   * 本轮 scan 有值得保留的错误时改写摘要；否则只删除仍标着 `untrusted` 的文件。
+   */
+  private async settleTrustedEmptyDiags(at: string): Promise<void> {
+    // 逐工作区串行清理/改写，与 writeSummaries 保持同一锁序语义。
+    for (const [key, entry] of this.lastScanDesired) {
+      if (this.projects.has(key) || this.untrustedDiagRoots.has(key) || entry.rows.length > 0) continue;
+      if (this.scanDiagWritten.has(key)) {
+        await this.writeProjectDiagSummary(entry.projectRoot, key, new Map(), [], at);
+        continue;
+      }
+      await this.clearStaleUntrustedDiag(entry.projectRoot);
+    }
+  }
+
+  /** 当前扫描是干净的 0 行时，删掉上一份「已拦截」摘要。其它摘要不动。 */
+  private async clearStaleUntrustedDiag(projectRoot: string): Promise<void> {
+    const path = projectDiagFile(this.diagHome(), projectRoot);
+    let raw: string;
+    try {
+      raw = await readFile(path, "utf8");
+    } catch {
+      return;
+    }
+    try {
+      if (parseDiagDocument(JSON.parse(raw)).summary?.untrusted !== true) return;
+    } catch {
+      return;
+    }
+    await this.removeProjectDiag(projectRoot);
+  }
+
+  /**
+   * 刷新一份项目诊断的 summary。未信任拦截不按行计数：`rows` 保持 0，
+   * 另标 `untrusted`，并补一条不重复的 `untrusted` 事件。
+   */
+  private async writeProjectDiagSummary(
+    projectRoot: string,
+    key: string,
+    servers: Map<string, ProjectServerState>,
+    catalog: DesiredProjectRow[],
+    at: string
+  ): Promise<void> {
+    const blocked = this.untrustedDiagRoots.has(key);
+    const summary = this.summarizeScope(key, servers, catalog, at);
+    if (blocked) summary.untrusted = true;
+    const path = projectDiagFile(this.diagHome(), projectRoot);
+    await this.removeLegacyProjectDiag(projectRoot);
+    if (summary.rows === 0 && summary.unhealthy.length === 0 && summary.untrusted !== true) {
+      try {
+        await readFile(path);
+      } catch {
+        return;
+      }
+    }
+    await this.writeDiagAt(
+      path,
+      blocked ? { kind: "untrusted", message: untrustedDiagMessage(projectRoot) } : undefined,
+      summary,
+      projectRoot
+    );
+  }
+
   /** 装载一个期望行；返回跳过原因（有则不建装载实例），undefined = 已发起装载。 */
   private async mountServer(container: MountContainer, item: DesiredProjectRow): Promise<string | undefined> {
     if (this.disposed) return undefined;
     const effectiveName = container.effectiveNameOf(item.rawName);
     if (effectiveName === undefined) return undefined;
     await container.diag({ kind: "attempt", rawName: item.rawName, effectiveName });
-    let built: { config: Record<string, unknown> } | { skip: string };
+    let built: Awaited<ReturnType<ProjectMcpRegistry["buildServerConfig"]>>;
     try {
       built = await this.buildServerConfig(container, item, effectiveName);
     } catch (error) {
@@ -2279,16 +2549,29 @@ export class ProjectMcpRegistry {
     if ("skip" in built) return built.skip;
     await this.waitForNameRelease(effectiveName);
     if (this.disposed) return undefined;
-    let fiber: any;
+    if (built.mode === "lazy") {
+      container.servers.set(item.rawName, {
+        projectRoot: container.projectRoot,
+        scope: container.scope,
+        rawName: item.rawName,
+        effectiveName,
+        row: item.row,
+        source: item.source,
+        phase: "active",
+        lazy: new LazyConnections(built.config)
+      });
+      return undefined;
+    }
+    let instance: McpServerInstance;
     try {
-      fiber = this.ctx.plugin(mcpClient as any, built.config);
+      instance = this.mcpHost.mount(built.config);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await container.diag({ kind: "plugin-throw", effectiveName, error: message });
       this.ctx.logger.error(`${container.label} "${effectiveName}" 装载失败：${message}`);
       return "plugin-throw";
     }
-    this.trackMount(container, item, effectiveName, fiber);
+    this.trackMount(container, item, effectiveName, instance);
     return undefined;
   }
 
@@ -2296,7 +2579,7 @@ export class ProjectMcpRegistry {
    * 期望行 → dsh-mcp-client 配置。返回 `{ skip }` 表示已记诊断、不发起装载；
    * 行本身读不出或展开后仍不合法则抛出，由 mountServer 落 config-invalid。
    */
-  private async buildServerConfig(container: MountContainer, item: DesiredProjectRow, effectiveName: string): Promise<{ config: Record<string, unknown> } | { skip: string }> {
+  private async buildServerConfig(container: MountContainer, item: DesiredProjectRow, effectiveName: string) {
     let input = inputFromPatchRow(item.row);
     // ${VAR} 串内插值展开对所有来源统一（CLI 按生态习惯写进原生文件的
     // Bearer ${TOKEN} 也要生效）；值不含 ${NAME} 引用的行行为不变。
@@ -2304,7 +2587,7 @@ export class ProjectMcpRegistry {
     if (!expanded.ok) {
       await container.diag({ kind: "env-missing", rawName: item.rawName, effectiveName, missingVar: expanded.missingVar });
       this.ctx.logger.warn(`${container.label} "${item.rawName}" 未装载：环境变量 \${${expanded.missingVar}} 未设置`);
-      return { skip: "env-missing" };
+      return { skip: "env-missing" } as const;
     }
     input = expanded.input;
     // 展开后的值可能不再合法（占位 `${URL}` 骗过了装载前 schema），补跑一次校验，
@@ -2314,25 +2597,31 @@ export class ProjectMcpRegistry {
       const note = revalidated.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
       await container.diag({ kind: "env-invalid", rawName: item.rawName, effectiveName, error: note });
       this.ctx.logger.warn(`${container.label} "${item.rawName}" 配置无效：\${VAR} 展开后校验失败（${note}）`);
-      return { skip: "env-invalid" };
+      return { skip: "env-invalid" } as const;
     }
     input = revalidated.data;
-    const configInput: any = { ...input, serverName: effectiveName };
-    if (input.transport === "stdio") {
-      if (typeof input.cwd === "string" && input.cwd !== "") {
+    const configInput = toOfficialConfig({ ...input, serverName: effectiveName });
+    if (configInput.transport === "stdio") {
+      if (configInput.cwd) {
         // 项目层相对 cwd 以项目根为基准；全局层以宿主工作目录为基准。
-        configInput.cwd = resolve(container.projectRoot === "" ? process.cwd() : container.projectRoot, input.cwd);
+        configInput.cwd = resolve(container.projectRoot || process.cwd(), configInput.cwd);
       } else if (container.scope === "project") {
         // 文档语义：项目层空 cwd = 项目根（手写 yml/json 行可整个省略 cwd）；
         // 全局层空 cwd 保持继承宿主工作目录，不改写。
         configInput.cwd = container.projectRoot;
       }
     }
-    return { config: toOfficialConfig(configInput) };
+    // 传输字段已展开，校验器异常可能包含明文；只记录行标识。
+    try {
+      const config = this.mcpHost.validate(configInput, ["mcp", effectiveName]);
+      return { config, mode: input.mode } as const;
+    } catch {
+      throw new Error(`MCP 客户端配置校验失败：${effectiveName}`);
+    }
   }
 
   /** 登记装载中状态，并把 fiber 的 settle 结果回写到状态、诊断与会话过滤。 */
-  private trackMount(container: MountContainer, item: DesiredProjectRow, effectiveName: string, fiber: any) {
+  private trackMount(container: MountContainer, item: DesiredProjectRow, effectiveName: string, instance: McpServerInstance) {
     const state: ProjectServerState = {
       projectRoot: container.projectRoot,
       scope: container.scope,
@@ -2340,13 +2629,14 @@ export class ProjectMcpRegistry {
       effectiveName,
       row: item.row,
       source: item.source,
-      fiber,
+      instance,
       phase: "mounting"
     };
     container.servers.set(item.rawName, state);
-    fiber.then(
-      () => {
+    instance.ready.then(
+      (status) => {
         if (!container.isCurrent(state)) return;
+        state.status = status;
         state.phase = "active";
         state.error = undefined;
         this.enqueueDiag(container, { kind: "active", effectiveName });
@@ -2387,10 +2677,10 @@ export class ProjectMcpRegistry {
     }
     const state = container.servers.get(rawName);
     if (state === undefined) return;
-    container.servers.delete(rawName);
     state.phase = "unloading";
-    this.releaseFiber(state);
+    this.releaseInstance(state);
     await this.waitForNameRelease(state.effectiveName);
+    container.servers.delete(rawName);
   }
 
   private healthKey(containerKey: string, rawName: string): string {
@@ -2404,6 +2694,26 @@ export class ProjectMcpRegistry {
     const created: MountHealth = { everHadTools: false, remountCount: 0, nextRemountAt: 0, givenUp: false };
     this.healthByMount.set(key, created);
     return created;
+  }
+
+  /** Root-independent tool count from the 0.3 status handle; undefined when unavailable. */
+  private instanceToolCount(state: ProjectServerState): number | undefined {
+    try {
+      const status = state.status?.current();
+      if (status?.state === "connected" && typeof status.toolCount === "number") return status.toolCount;
+    } catch {
+      // status handle unavailable; fall back to the tool face
+    }
+    return undefined;
+  }
+
+  private displayToolCount(state: ProjectServerState): number {
+    return this.instanceToolCount(state) ?? mcpToolCount(this.toolBudgetContext(), state.effectiveName);
+  }
+
+  /** 优先使用追踪到的已注册目录（PTC/未选根下仍可观测），空目录时落回宿主 tools 视图。 */
+  private toolBudgetContext(): any {
+    return this.registrations.size > 0 ? this.catalogue : this.ctx;
   }
 
   /**
@@ -2460,7 +2770,18 @@ export class ProjectMcpRegistry {
     for (const state of snapshotValues(container.servers)) {
       if (this.disposed || !container.isCurrent(state) || state.row.disabled === true) continue;
       const health = this.healthOf(container.key, state.rawName);
-      if (mcpToolCount(this.ctx, state.effectiveName) > 0) {
+      const instanceCount = this.instanceToolCount(state);
+      if (instanceCount !== undefined) {
+        if (instanceCount > 0) {
+          this.recoverMountHealth(health, container.key + "\u0000" + state.rawName);
+          continue;
+        }
+        await this.maybeRemountZeroTools(container, state, health);
+        continue;
+      }
+      const stats = mcpToolBudgetStats(this.toolBudgetContext(), state.effectiveName);
+      if (!stats.observable) continue;
+      if (stats.tools > 0) {
         this.recoverMountHealth(health, container.key + "\u0000" + state.rawName);
         continue;
       }
@@ -2497,7 +2818,8 @@ export class ProjectMcpRegistry {
       const hits: { name: string; tools: number; bytes: number }[] = [];
       for (const state of servers.values()) {
         if (state.phase !== "active") continue;
-        const stats = mcpToolBudgetStats(this.ctx, state.effectiveName);
+        const stats = mcpToolBudgetStats(this.toolBudgetContext(), state.effectiveName);
+        if (!stats.observable) continue;
         const over = stats.tools > budget.maxTools || stats.bytes > budget.maxBytes;
         if (!over) {
           this.warnGated("budget\u0000" + state.effectiveName, "", () => {});
@@ -2519,32 +2841,115 @@ export class ProjectMcpRegistry {
   private kickSweep() {
     if (this.disposed) return;
     this.schedule(async () => {
-      await this.sweepRestrictions();
+      this.sweepRestrictions();
     });
   }
 
-  private async sweepRestrictions() {
+  private visibleLazyMounts(project: string | undefined): LazyMount[] {
+    if (this.disposed) return [];
+    const local = project === undefined ? undefined : this.projects.get(project);
+    const suppressed = project === undefined ? undefined : this.suppressedGlobals.get(project);
+    const states = [...(local?.servers.values() ?? []), ...this.globalServers.values()];
+    return states.filter((state): state is LazyMount => state.lazy !== undefined
+      && state.phase === "active" && (state.scope !== "global" || suppressed?.has(state.rawName) !== true));
+  }
+
+  private syncLazyProxies(): void {
     if (this.disposed) return;
-    const groups = this.activeMountGroups();
-    const toolIds = this.registeredToolIds();
-    this.lastToolIds = toolIds;
-    for (const agent of this.liveAgents()) {
-      const project = this.agentProjects.get(agent.id) ?? await this.resolveProject(agent);
-      if (project !== undefined) this.agentProjects.set(agent.id, project);
-      const hidden = [...denySetFor(project, groups)];
-      // 项目侧压制：本项目自身行遮蔽过的全局服务器，在本会话 deny 其工具
-      // （全局实例仍只挂一条，只有该项目的会话看不见）。
-      // 守卫 globalServers.has：没有全局实例的名字一律不 deny——`mcp__<name>__*`
-      // 前缀会命中项目自己（生效名未改名时）或宿主 patch 行的工具，等于自杀式 deny。
-      if (project !== undefined) {
-        for (const rawName of this.suppressedGlobals.get(project) ?? []) {
-          if (this.globalServers.has(rawName)) hidden.push(rawName);
-        }
-      }
-      const deny = expandToToolNames(hidden, toolIds);
-      deny.push(...this.toolFilterDeniesForSession(project, toolIds));
-      this.applyRestriction(agent, deny);
+    const lazyRow = ({ row }: DesiredProjectRow) => row.disabled !== true && row.config?.mode === "lazy";
+    const configured = this.lastGlobalDesired.some(lazyRow)
+      || [...this.lastScanDesired.values()].some((entry) => entry.rows.some(lazyRow));
+    if (!configured) {
+      this.disposeLazyTools?.();
+      this.disposeLazyTools = undefined;
+      return;
     }
+    if (this.disposeLazyTools !== undefined) return;
+    try {
+      this.disposeLazyTools = registerLazyTools(this.mountContext, async (agent: any) => {
+        // 同一性比较依赖宿主 agents.list() 返回稳定对象：dsh 的 agents.announce()
+        // 要求 agent 先入注册表才派发 agent/created，注册表持有同一实例。若宿主
+        // 将来改为返回投影/包装对象，这里会 fail-closed（Lazy 工具报「需要活跃会话」）。
+        const isLive = () => typeof agent?.id === "string" && this.liveAgents().includes(agent)
+          && !this.closedLazySessions.has(agent.session);
+        if (!isLive()) throw new Error("An active DSH session is required to use Lazy MCP tools");
+        const project = this.agentProjects.get(agent.id) ?? await this.resolveProject(agent);
+        return {
+          id: this.sessionIdOf(agent.session) ?? agent.id,
+          visible: () => isLive() ? this.visibleLazyMounts(project) : []
+        };
+      });
+      this.warnGates.delete("lazy-proxies");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.warnGated("lazy-proxies", message, () => this.ctx.logger.warn(`Lazy MCP 代理注册失败：${message}`));
+    }
+  }
+
+  private appendLazyProxyDenies(project: string | undefined, toolIds: string[], deny: string[]): void {
+    if (this.disposeLazyTools === undefined || this.visibleLazyMounts(project).length > 0) return;
+    deny.push(...LAZY_TOOL_NAMES.filter((name) => toolIds.includes(name)));
+  }
+
+  private async refreshAgentProjects(): Promise<void> {
+    const agents = this.liveAgents();
+    await Promise.all(agents.map((agent) => this.rememberAgent(agent)));
+    const unresolved = agents.filter((agent) => !this.agentProjects.has(agent.id));
+    const projects = await Promise.all(unresolved.map((agent) => this.resolveProject(agent)));
+    for (const [index, agent] of unresolved.entries()) {
+      const project = projects[index];
+      if (project !== undefined) this.agentProjects.set(agent.id, project);
+    }
+  }
+
+  private async clearClosedWorkspaceFocus(): Promise<void> {
+    const focus = this.foregroundKey;
+    if (focus === undefined) return;
+    if (this.liveAgents().some((agent) => this.agentProjects.get(agent.id) === focus)) return;
+    if ([...this.sessionRoots.values()].some((root) => projectKeyOf(root) === focus)) return;
+    // 已恢复但尚未创建 agent 的会话也算在线：焦点只影响管理页，别误清。
+    const restored = await Promise.all(this.liveSessionCwds().map((cwd) => findProjectRoot(cwd).catch(() => undefined)));
+    if (restored.some((root) => root !== undefined && projectKeyOf(root) === focus)) return;
+    try {
+      if (projectKeyOf(await findProjectRoot(process.cwd())) === focus) return;
+    } catch {
+      // An unavailable process cwd cannot keep the workspace focused.
+    }
+    if (this.foregroundKey === focus) this.foregroundKey = undefined;
+  }
+
+  private sweepRestrictions(agents = this.liveAgents()): void {
+    // 宿主注册工具和应用限制都会同步发 tools/change。
+    if (this.disposed || this.applyingRestrictions) return;
+    this.applyingRestrictions = true;
+    try {
+      const groups = this.projectMountGroups();
+      const toolIds = this.registeredToolIds();
+      for (const agent of agents) {
+        const project = this.agentProjects.get(agent.id);
+        const deny = expandToToolNames(this.hiddenServersFor(project, groups), toolIds);
+        deny.push(...this.toolFilterDeniesForSession(project, toolIds));
+        this.appendLazyProxyDenies(project, toolIds, deny);
+        this.applyRestriction(agent, deny);
+      }
+    } finally {
+      this.applyingRestrictions = false;
+    }
+  }
+
+  private projectOf(agent: { id?: string } | undefined): string | undefined {
+    return agent?.id === undefined ? undefined : this.agentProjects.get(agent.id);
+  }
+
+  private hiddenServersFor(project: string | undefined, groups = this.projectMountGroups()): Set<string> {
+    const hidden = new Set(denySetFor(project, groups));
+    if (project !== undefined) {
+      for (const rawName of this.suppressedGlobals.get(project) ?? []) {
+        // Host-owned profile patch names are outside the managed global layer.
+        if (this.globalServers.has(rawName)) hidden.add(rawName);
+      }
+    }
+    return hidden;
   }
 
   /** 本会话可见的服务器上，条目 tools.allow/deny 展开成已注册工具名。 */
@@ -2555,7 +2960,6 @@ export class ProjectMcpRegistry {
     skip?: (state: ProjectServerState) => boolean
   ): void {
     for (const state of servers.values()) {
-      if (state.phase !== "active") continue;
       if (skip?.(state) === true) continue;
       deny.push(...deniedToolsForFilter(state.effectiveName, toolFilterFromConfig(state.row.config), toolIds));
     }
@@ -2570,13 +2974,13 @@ export class ProjectMcpRegistry {
     return deny;
   }
 
-  /** 各装载容器里已 active 的生效名，按项目根分组（deny 计算的输入）。 */
-  private activeMountGroups(): { projectRoot: string; effectiveNames: string[] }[] {
+  /** 装载中的工具可能已注册，卸载中的工具可能尚未注销。两者都参与隔离。 */
+  private projectMountGroups(): { projectRoot: string; effectiveNames: string[] }[] {
     const groups: { projectRoot: string; effectiveNames: string[] }[] = [];
     for (const entry of this.projects.values()) {
       const names: string[] = [];
       for (const state of entry.servers.values()) {
-        if (state.phase === "active") names.push(state.effectiveName);
+        names.push(state.effectiveName);
       }
       if (names.length > 0) groups.push({ projectRoot: entry.projectRoot, effectiveNames: names });
     }
@@ -2585,11 +2989,7 @@ export class ProjectMcpRegistry {
 
   /** 宿主工具层当前注册的全部工具 id；取不到时按空集（本轮不新增限制，下次 sweep 补）。 */
   private registeredToolIds(): string[] {
-    try {
-      return (this.ctx.tools?.schemas?.() ?? []).map((schema: any) => schemaToolId(schema)).filter((id: string) => id !== "");
-    } catch {
-      return [];
-    }
+    return this.catalogue.tools.getAll().map((schema: any) => schemaToolId(schema)).filter((id: string) => id !== "");
   }
 
   private applyRestriction(agent: any, deny: string[]) {
@@ -2597,32 +2997,100 @@ export class ProjectMcpRegistry {
     if (deny.length === 0) {
       if (previous === undefined) return;
       this.restrictions.delete(agent.id);
-      try {
-        previous();
-      } catch {
-        // agent 层已销毁
-      }
+      this.disposeRestriction(previous);
+      this.clearRestrictionFallback(agent.id);
       return;
     }
     try {
-      const disposer = agent.ctx.tools.restrict({ deny });
+      const disposer = this.agentTools(agent).restrict({ deny });
       if (previous !== undefined) {
         this.restrictions.delete(agent.id);
-        try {
-          previous();
-        } catch {
-          // agent 层已销毁
-        }
+        this.disposeRestriction(previous);
       }
       this.restrictions.set(agent.id, disposer);
+      this.clearRestrictionFallback(agent.id);
     } catch (error) {
-      // 未知名（装载未 settle）竞态：保留上一份限制，下一次 sweep 会补上。
+      // 宿主拒绝应用限制：保留上一份限制，下一次 sweep 会补上。
       this.ctx.logger.warn(`会话 ${agent.id} 的项目 MCP 过滤暂未应用：${error instanceof Error ? error.message : String(error)}`);
+      // 新会话没有「上一份」可保留：fail-open 会让它在下次成功 sweep 前看见全部
+      // 工作区的 MCP（对账链卡在慢 dispose 且无 tools/change 时窗口可任意长）。
+      // 改为 fail-closed：临时 deny 全部已注册 MCP 工具（精确名），下一次成功 sweep 恢复精确可见性。已处于兜底的会话重试
+      // 再失败时同样走这里，续上退避链。兜底自身同步发的 tools/change 由
+      // applyingRestrictions 守卫挡住，不会递归。
+      if (previous === undefined || this.restrictionFallbacks.has(agent.id)) {
+        this.applyFailClosedRestriction(agent, previous, error);
+      }
     }
+  }
+
+  /** Agent scope 可能未声明 tools 依赖，优先经 ctx.get 取。 */
+  private agentTools(agent: any): any {
+    if (agent?.ctx === undefined) return undefined;
+    return typeof agent.ctx.get === "function" ? agent.ctx.get("tools") : agent.ctx.tools;
+  }
+
+  /** 释放旧限制；agent 层已销毁时 disposer 可能失效，吞错。 */
+  private disposeRestriction(disposer: () => void): void {
+    try {
+      disposer();
+    } catch {
+      // agent 层已销毁
+    }
+  }
+
+  /** fail-closed 兜底：临时 deny 全部已注册 MCP 工具；兜底也失败只能等下一次 sweep。 */
+  private applyFailClosedRestriction(agent: any, previous: (() => void) | undefined, error: unknown): void {
+    try {
+      const fallback = this.registeredToolIds().filter((id) => id.startsWith("mcp__"));
+      if (fallback.length === 0) return;
+      const disposer = this.agentTools(agent).restrict({ deny: fallback });
+      if (previous !== undefined) this.disposeRestriction(previous);
+      this.restrictions.set(agent.id, disposer);
+      this.enterRestrictionFallback(agent, error);
+    } catch {
+      // 兜底也失败只能等下一次 sweep；applyRestriction 的 warn 已留痕。
+    }
+  }
+
+  private fallbackRetryDelays(): number[] {
+    return this.providers.fallbackRetryDelaysMs ?? FALLBACK_RETRY_DELAYS_MS;
+  }
+
+  /** 记录兜底状态：升级日志、写全局诊断、链外退避重试。对账链可能正卡在慢 dispose，重试不能排队等它。 */
+  private enterRestrictionFallback(agent: any, error: unknown): void {
+    const id = agent.id;
+    const cause = error instanceof Error ? error.message : String(error);
+    const existing = this.restrictionFallbacks.get(id);
+    if (existing?.timer !== undefined) clearTimeout(existing.timer);
+    const attempts = (existing?.attempts ?? 0) + 1;
+    const entry: { cause: string; attempts: number; timer?: ReturnType<typeof setTimeout> } = { cause, attempts };
+    this.restrictionFallbacks.set(id, entry);
+    this.ctx.logger.warn(`会话 ${id} 的 MCP 工具已临时全部禁用（fail-closed）：${cause}。将自动重试恢复；修改 MCP 配置或新开会话也可触发恢复。`);
+    void this.writeGlobalDiag({ type: "restrict-fallback", agent: id, cause, attempts }).catch(() => {});
+    const delays = this.fallbackRetryDelays();
+    if (attempts > delays.length) return; // 重试用尽：保留保护通知，等手动触发
+    entry.timer = setTimeout(() => {
+      entry.timer = undefined;
+      if (this.disposed || !this.restrictionFallbacks.has(id)) return;
+      if (!this.liveAgents().includes(agent)) {
+        this.clearRestrictionFallback(id);
+        return;
+      }
+      this.sweepRestrictions([agent]);
+    }, delays[attempts - 1]);
+    entry.timer.unref?.();
+  }
+
+  private clearRestrictionFallback(id: string): void {
+    const entry = this.restrictionFallbacks.get(id);
+    if (entry === undefined) return;
+    if (entry.timer !== undefined) clearTimeout(entry.timer);
+    this.restrictionFallbacks.delete(id);
   }
 
   private releaseAgent(agent: any) {
     this.agentProjects.delete(agent.id);
+    this.clearRestrictionFallback(agent.id);
     const previous = this.restrictions.get(agent.id);
     if (previous !== undefined) {
       this.restrictions.delete(agent.id);
@@ -2636,34 +3104,28 @@ export class ProjectMcpRegistry {
 
   /**
    * 会话项目 key：会话 cwd 的项目根；子代理无 cwd 时回退 owner 的项目；
-   * 均无时回退 dsh 进程 cwd 所在项目。
+   * 只有非子代理可直接回退进程 cwd。断链或循环不能借用宿主项目。
    */
   private async resolveProject(agent: any): Promise<string | undefined> {
     try {
-      const cwd = agent?.session?.header?.cwd;
-      if (typeof cwd === "string" && cwd !== "") {
-        return projectKeyOf(await findProjectRoot(cwd));
-      }
-    } catch {
-      // 回退 owner
-    }
-    try {
-      for (const candidate of this.liveAgents()) {
-        if (candidate === agent) continue;
-        if (this.ctx.agents?.isOwnedBy?.(agent.id, candidate)) {
-          const own = this.agentProjects.get(candidate.id);
-          if (own !== undefined) return own;
-          const resolved = await this.resolveProject(candidate);
-          if (resolved !== undefined) return resolved;
+      const seen = new Set<string>();
+      let current = agent;
+      while (current && !seen.has(current.id)) {
+        const header = current.session?.header;
+        if (typeof header?.cwd === "string" && header.cwd !== "") {
+          return projectKeyOf(await findProjectRoot(header.cwd));
         }
+        // 普通 fork、side、rewind 也可能有 parentSession，不据此继承。
+        if (header?.origin !== "subagent") {
+          return current === agent ? projectKeyOf(await findProjectRoot(process.cwd())) : undefined;
+        }
+        const parentId = header.parentSession;
+        if (typeof parentId !== "string" || !parentId) return undefined;
+        seen.add(current.id);
+        current = this.liveAgents().find((candidate) => candidate.id === parentId);
       }
     } catch {
-      // 视为无项目
-    }
-    try {
-      return projectKeyOf(await findProjectRoot(process.cwd()));
-    } catch {
-      // 视为无项目
+      // 归属不可确认时不开放项目工具。
     }
     return undefined;
   }
@@ -2707,6 +3169,162 @@ export class ProjectMcpRegistry {
   /** 全局（用户层）某行的装载状态；未装载返回 undefined。 */
   globalState(rawName: string): ProjectServerState | undefined {
     return this.globalServers.get(rawName);
+  }
+
+  // ── 会话级 MCP 上下文占用 ───────────────────────────────────────────────
+
+  /**
+   * 某个会话可见的 MCP 工具定义占多少上下文（token 为 DSH token-meter 口径的估算）。
+   *
+   * 只读内存：取该会话可见的工具 schema 与最近一次请求的上下文窗口，
+   * 不读盘、不驱动对账。会话不存在（还没建、已销毁）时返回零值，
+   * 调用方用 `sessionId === null` 区分「没有会话」与「有会话但没有 MCP」。
+   * 代码模式（PTC）会话返回 `unsupported: "code-mode"`，不按 schema 硬算。
+   */
+  contextCost(sessionId?: string): McpContextCost {
+    const agent = this.contextCostAgent(sessionId);
+    if (agent === undefined) return mcpContextCost({ sessionId: sessionId ?? null, schemas: [] });
+    const contextWindow = this.contextWindowOf(agent);
+    const id = typeof agent.id === "string" && agent.id !== "" ? agent.id : null;
+    const window = contextWindow === undefined ? {} : { contextWindow };
+    // 代码模式下定义被渲染进系统提示词，按 schema 估算会失真：明确报无法估算。
+    const schemas = this.schemasForAgent(agent);
+    return mcpContextCost({
+      sessionId: id,
+      schemas,
+      codeMode: this.isCodeModeAgent(agent, schemas),
+      knownServers: this.knownEffectiveNames(),
+      ...window
+    });
+  }
+
+  /**
+   * 某个会话当前仍保留的 MCP 工具调用结果占多少上下文（token 为 DSH
+   * token-meter 口径的逐条消息估算）。
+   *
+   * 只读内存：读该会话当前的模型可见消息（`session.deriveMessages()`），
+   * 不读盘、不驱动对账。被裁剪或压缩掉的结果已不在 surface 上，不计。
+   * Eager 结果按 `mcp__<生效名>__` 归属；Lazy 结果按代理参数里的 `server`
+   * 归属，`mcp_search` 未指定服务器时归入共享代理组。
+   * 代码模式（PTC）会话返回 `unsupported: "code-mode"`，结果嵌在 run_code 内无法归属。
+   */
+  resultCost(sessionId?: string): McpResultCost {
+    const agent = this.contextCostAgent(sessionId);
+    if (agent === undefined) return mcpResultCost({ sessionId: sessionId ?? null, messages: [] });
+    const session = agent.session;
+    const id = typeof agent.id === "string" && agent.id !== "" ? agent.id : null;
+    const contextWindow = this.contextWindowOf(agent);
+    const window = contextWindow === undefined ? {} : { contextWindow };
+    // 代码模式下 MCP 调用嵌在 run_code 内部，surface 上无法归属：明确报无法估算，
+    // 也不写进按 seq 缓存的原生结果价里。
+    if (this.isCodeModeAgent(agent)) return mcpResultCost({ sessionId: id, messages: [], codeMode: true, ...window });
+    const seq = typeof session?.seq === "number" ? session.seq : undefined;
+    if (session !== undefined && seq !== undefined) {
+      const cached = this.resultCostCache.get(session);
+      if (cached !== undefined && cached.seq === seq && cached.cost.sessionId === id) return cached.cost;
+    }
+    const cost = mcpResultCost({
+      sessionId: id,
+      messages: this.messagesForAgent(agent),
+      knownServers: this.knownEffectiveNames(),
+      ...window
+    });
+    if (session !== undefined && seq !== undefined) this.resultCostCache.set(session, { seq, cost });
+    return cost;
+  }
+
+  /** 指定会话不存在时保持零值；未指定时才按最近顶层回合、焦点工作区回退。 */
+  private contextCostAgent(sessionId?: string): any {
+    if (sessionId) return this.ctx.agents.get(sessionId);
+    const active = this.activeSessionId === undefined ? undefined : this.ctx.agents.get(this.activeSessionId);
+    return active ?? this.focusedCostAgent(this.liveAgents());
+  }
+
+  /** 焦点工作区里最近的会话；还没定焦点时取在线会话里最后一个。 */
+  private focusedCostAgent(agents: readonly any[]): any {
+    if (this.foregroundKey !== undefined) {
+      const focused = agents.filter((agent: any) => this.agentProjects.get(agent?.id) === this.foregroundKey);
+      if (focused.length > 0) return focused.at(-1);
+    }
+    return agents.at(-1);
+  }
+
+  /**
+   * 该会话最近一次请求是否走代码模式（PTC）执行器。`run_code` 是宿主保留名，
+   * 请求头或该作用域的当前根含 run_code 即按代码模式处理，包括首次请求之前。
+   */
+  private isCodeModeAgent(agent: any, schemas?: unknown[]): boolean {
+    if (isCodeModeTools(schemas ?? this.schemasForAgent(agent))) return true;
+    try {
+      const header = agent?.session?.requestHeader?.();
+      return isCodeModeTools(header?.tools);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 该会话可见的工具 schema。优先用 agent 作用域：那里已经扣掉本插件的 deny
+   * 与条目 allow/deny；作用域取不到时退回全局工具层（Eager 可能偏大），
+   * 但仍扣除本项目不可见的 Lazy 代理，不按配置数量合成 schema。
+   */
+  private schemasForAgent(agent: any): unknown[] {
+    const scoped = readToolDefinitions(this.agentTools(agent), agent);
+    if (scoped !== undefined) return scoped;
+    const list = readToolDefinitions(this.ctx.tools, agent) ?? [];
+    const project = this.agentProjects.get(agent?.id);
+    if (this.visibleLazyMounts(project).length > 0) return list;
+    return list.filter((schema) => !isLazyToolName(schemaToolId(schema)));
+  }
+
+  /**
+   * 该会话当前的模型可见消息。`deriveMessages()` 是 Session 的公开读法，
+   * 自带缓存、按 surface 顺序返回（压缩/裁剪后的内容已经生效）。
+   * 会话对象或读法不可用时返回空数组，不把异常抛给查询方。
+   */
+  private messagesForAgent(agent: any): readonly unknown[] {
+    const session = agent?.session;
+    if (session === undefined || typeof session.deriveMessages !== "function") return [];
+    try {
+      const messages = session.deriveMessages();
+      return Array.isArray(messages) ? messages : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private contextWindowOf(agent: any): number | undefined {
+    try {
+      const context = agent?.session?.requestContext?.();
+      const window = context?.contextWindow;
+      return typeof window === "number" && Number.isFinite(window) && window > 0 ? window : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** 已装载服务器的生效名：工具名归属按最长前缀匹配，生效名本身可能含 `__`。 */
+  private knownEffectiveNames(): string[] {
+    const names = new Set<string>();
+    for (const entry of this.projects.values()) {
+      for (const state of entry.servers.values()) names.add(state.effectiveName);
+    }
+    for (const state of this.globalServers.values()) names.add(state.effectiveName);
+    return [...names];
+  }
+
+  /** 定义或结果占用签名变了才补发一次 `projectMcp/updated`，让页面重读抬头标签。 */
+  private emitContextUsageIfChanged(sessionId?: string): void {
+    if (this.disposed) return;
+    try {
+      const cost = this.contextCost(sessionId);
+      const signature = JSON.stringify([contextCostSignature(cost), resultCostSignature(this.resultCost(sessionId))]);
+      if (signature === this.contextUsageSignatures.get(cost.sessionId)) return;
+      this.contextUsageSignatures.set(cost.sessionId, signature);
+    } catch {
+      return;
+    }
+    this.emitUpdated();
   }
 
   /** 等待全局层某行的装载状态满足 predicate。 */
@@ -2785,7 +3403,7 @@ export class ProjectMcpRegistry {
       ...(effectiveName === undefined ? {} : { effectiveServerName: effectiveName }),
       fiberPhase: fiberPhaseFor(state, located.row, owned),
       skipReason: skipReasonFor(this.skipReasons, scopeKey, rawName, state, located.row) ?? null,
-      toolCount: owned && state?.phase === "active" ? mcpToolCount(this.ctx, state.effectiveName) : 0
+      toolCount: owned && state?.phase === "active" ? this.displayToolCount(state) : 0
     };
   }
 
@@ -2885,7 +3503,128 @@ export class ProjectMcpRegistry {
     return targets;
   }
 
-  /** 表单确认后追加一条受管 yml 行（没有文件就创建）。同名已存在则拒绝，不改文件。 */
+  /**
+   * 某个 workspace 的信任状态。`inherit` 模式下 `required` 为 false、`trusted`
+   * 恒为 true——调用方只需判断 `required && !trusted`。
+   */
+  trustState(projectRoot: string): ProjectTrustState {
+    const required = this.projectTrustMode === "allowlist";
+    return {
+      mode: this.projectTrustMode,
+      required,
+      trusted: required ? isTrustedIn(this.trustDoc, projectRoot) : true,
+      store: this.trustFilePath()
+    };
+  }
+
+  /**
+   * 信任/取消信任一个当前已发现的工作区：写 `<dshHome>/mcp-trust.json`，作废配置
+   * 指纹并立即对账。只接受 `knownProjects()` 里的路径——UI 请求体里的 `projectRoot`
+   * 不可信，不能让它把任意目录写进信任表。
+   */
+  async setProjectTrusted(projectRoot: string, trusted: boolean): Promise<ProjectTrustState> {
+    const root = resolve(projectRoot);
+    return this.enqueue(async () => {
+      const known = await this.knownProjects();
+      if (!known.some((item) => projectKeyOf(item) === projectKeyOf(root))) {
+        throw new Error("未知的工作区：只接受当前已发现的工作区");
+      }
+      await this.applyTrust(root, trusted);
+      await this.reconcileAll();
+      return this.trustState(root);
+    });
+  }
+
+  private trustFilePath(): string {
+    return projectTrustFile(this.diagHome());
+  }
+
+  /**
+   * 每轮对账重读信任表；信任集变化时作废配置指纹与扫描缓存——否则「刚被 CLI
+   * 信任」的 workspace 会沿用上一轮的空期望，继续不装载。
+   */
+  private async refreshTrust(): Promise<void> {
+    if (this.projectTrustMode !== "allowlist") return;
+    let next: TrustDocument;
+    try {
+      next = await readTrustFile(this.trustFilePath());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.warnGated("trust-read", `项目 MCP 信任表读取失败：${message}（本轮按「全部未信任」处理）`, () =>
+        this.ctx.logger.warn(`项目 MCP 信任表读取失败：${message}（本轮按「全部未信任」处理）`));
+      next = emptyTrustDocument();
+    }
+    if (trustSignature(next) === trustSignature(this.trustDoc)) return;
+    this.trustDoc = next;
+    for (const key of this.untrustedWarned) {
+      if (next.projects[key] !== undefined) this.untrustedWarned.delete(key);
+    }
+    this.lastScanDesired.clear();
+    this.lastScanFiles.clear();
+    this.lastFingerprintSig = "";
+    this.configEpoch += 1;
+  }
+
+  /**
+   * 调用方需持有 enqueue 链：锁内读-改-写信任表、更新内存、作废缓存（对账由调用方触发）。
+   * 读取失败直接拒绝，不用内存副本覆盖整表。
+   */
+  private async applyTrust(projectRoot: string, trusted: boolean): Promise<void> {
+    const next = await updateTrustFile(this.trustFilePath(), (current) => {
+      const updated = setTrustedIn(current, projectRoot, trusted);
+      if (!trusted && trustSignature(updated) === trustSignature(current)) return null;
+      return updated;
+    });
+    this.trustDoc = next;
+    const key = projectKeyOf(projectRoot);
+    if (trusted) this.untrustedWarned.delete(key);
+    // 不在这里删诊断：下一轮 scan 若仍有项目层文件，要写成「未信任所以没读」；
+    // 文件已经不在时再由 noteUntrustedProject 删掉陈旧诊断。
+    this.lastScanDesired.delete(key);
+    this.lastFingerprintSig = "";
+    this.configEpoch += 1;
+  }
+
+  /** 未信任的 workspace 只告警一次（每个对账轮次不重复刷）。 */
+  private warnUntrustedOnce(key: string, projectRoot: string): void {
+    if (this.untrustedWarned.has(key)) return;
+    this.untrustedWarned.add(key);
+    this.ctx.logger.warn(`项目 MCP（${projectRoot}）：workspace 未受信任，跳过其 MCP 配置（projectTrust=allowlist）。信任后自动重载：dsh-mcp trust "${projectRoot}"，或在 MCP 管理页点「信任此工作区」`);
+  }
+
+  /**
+   * 未信任工作区的诊断门：只 stat 项目层三个文件（与指纹同一条只读路径），
+   * 不 readFile。有文件则记入 untrustedDiagRoots，等对账结束写工作区级诊断；
+   * 没有文件则清掉标记和陈旧诊断，保持零配置不留痕。
+   */
+  private async noteUntrustedProject(key: string, projectRoot: string): Promise<void> {
+    if (await this.projectLayerConfigPresent(projectRoot)) {
+      this.untrustedDiagRoots.set(key, projectRoot);
+      return;
+    }
+    this.untrustedDiagRoots.delete(key);
+    await this.removeProjectDiag(projectRoot);
+  }
+
+  /** 该工作区是否有「本会作为项目层读取」的配置文件。同路径的用户层文件不算。读失败不算缺失。 */
+  private async projectLayerConfigPresent(projectRoot: string): Promise<boolean> {
+    const candidates = projectLayerConfigPaths(projectRoot, this.resolveUserLayerPaths(), mcpJsonLayerEnabled());
+    for (const path of candidates) {
+      if (await this.statConfigFile(path) !== "missing") return true;
+    }
+    return false;
+  }
+
+  /** 删掉该工作区的项目诊断。没有项目层文件的未信任工作区用它保持不留痕。 */
+  private async removeProjectDiag(projectRoot: string): Promise<void> {
+    await rm(projectDiagFile(this.diagHome(), projectRoot), { force: true }).catch(() => {});
+    await this.removeLegacyProjectDiag(projectRoot);
+  }
+
+  /**
+   * 表单确认后追加一条受管 yml 行（没有文件就创建）。同名已存在则拒绝，不改文件。
+   * 项目层添加成功之后才信任该工作区：校验失败或重名拒绝都不能提前打开信任门。
+   */
   async addServer(source: McpRowSource, projectRoot: string, draft: McpAddDraft): Promise<string> {
     return this.enqueue(async () => {
       this.assertWritableTarget(source, projectRoot, "add");
@@ -2896,12 +3635,19 @@ export class ProjectMcpRegistry {
         throw new Error(`配置无效${detail}`);
       }
       const name = validated.data.serverName;
-      return this.editManagedYml(source, projectRoot, (rows) => {
+      const written = await this.editManagedYml(source, projectRoot, (rows) => {
         if (rows.some((row) => rowNameOf(row) === name)) {
           throw new Error(`"${name}" 已经写在这份 mcp.yml 里`);
         }
         return [...rows, toPatchRow(validated.data)];
       });
+      // 在管理页明确添加一行，本身就是对该 workspace 的信任决定：否则写完仍是
+      // 「添加成功但服务器不见了」。写盘成功之后再信任，失败的表单不会打开信任门。
+      // editManagedYml 排进队的对账要等本次入队结束，因此会看到这份信任。
+      if (this.projectTrustMode === "allowlist" && this.writeSlot(source) === "project" && !isTrustedIn(this.trustDoc, projectRoot)) {
+        await this.applyTrust(projectRoot, true);
+      }
+      return written;
     });
   }
 
@@ -3044,6 +3790,29 @@ export class ProjectMcpRegistry {
     });
   }
 
+  async setLoadingMode(source: McpRowSource, projectRoot: string, rawName: string, mode: McpLoadingMode): Promise<string> {
+    mcpLoadingModeSchema.parse(mode);
+    return this.enqueue(async () => {
+      const row = this.requireSourceRow(source, projectRoot, rawName);
+      return this.editManagedYml(source, projectRoot, (rows) => {
+        const index = this.findManagedRowIndex(rows, rawName, { row });
+        const base = index < 0 ? row : rows[index]!;
+        // A hand-written disabled placeholder can hold only an id. Do not turn it
+        // into a mode-only config or resurrect a lower-priority server implicitly.
+        const updated = { ...base, config: { ...base.config, mode } };
+        try {
+          inputFromPatchRow(updated);
+        } catch {
+          throw new Error(`服务器 "${rawName}" 缺少有效连接配置，不能切换加载模式`);
+        }
+        if (index < 0) return [...rows, updated];
+        const next = [...rows];
+        next[index] = updated;
+        return next;
+      });
+    });
+  }
+
   /** 单个工具的可见开关：写入该作用域受管 yml 行的 tools.allow/deny（deny 优先；全开时删除 tools 键）。 */
   async setToolEnabled(source: McpRowSource, projectRoot: string, rawName: string, tool: string, enabled: boolean): Promise<string> {
     if (tool === "" || tool.includes("*") || tool.includes("?") || tool.includes("[")) {
@@ -3171,7 +3940,7 @@ export class ProjectMcpRegistry {
             effectiveServerName: state?.effectiveName ?? r.rawName,
             fiberPhase: fiberPhaseFor(state, r.row, owned),
             skipReason: skipReasonFor(this.skipReasons, GLOBAL_SCOPE_KEY, r.rawName, state, r.row) ?? null,
-            toolCount: owned && state?.phase === "active" ? mcpToolCount(this.ctx, state.effectiveName) : 0
+            toolCount: owned && state?.phase === "active" ? this.displayToolCount(state) : 0
           };
         })
         .filter((v): v is NonNullable<typeof v> => v !== undefined)
@@ -3229,8 +3998,8 @@ export class ProjectMcpRegistry {
         source,
         ...(effectiveName === undefined ? {} : { effectiveServerName: effectiveName }),
         fiberPhase: fiberPhaseFor(state, row, owned),
-        skipReason: skipReasonFor(this.skipReasons, key, rawName, state, row) ?? null, // env-missing / env-invalid / config-invalid / plugin-throw / idle / give-up
-        toolCount: owned && state?.phase === "active" ? mcpToolCount(this.ctx, state.effectiveName) : 0
+        skipReason: skipReasonFor(this.skipReasons, key, rawName, state, row) ?? null, // env-missing / env-invalid / config-invalid / plugin-throw / name-taken / give-up
+        toolCount: owned && state?.phase === "active" ? this.displayToolCount(state) : 0
       });
     }
     return out;

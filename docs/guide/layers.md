@@ -2,11 +2,13 @@
 
 English | [中文](layers.zh.md)
 
-[← README](../../README.md) ｜ Related: [configuration format](format.md) · [`${VAR}` expansion](env-expansion.md) · [CLI `dsh-mcp`](cli.md)
+[← README](../../README.md) ｜ Related: [configuration format](format.md) · [`${VAR}` expansion](env-expansion.md) · [workspace trust](trust.md) · [CLI `dsh-mcp`](cli.md)
 
 The plugin reads seven sources and merges them **first-come-first-served**. The
 first three are **project layers** (mounted per project, isolated per session);
-the last four are **user layers** (host-level **global mounting**):
+the last four are **user layers** (host-level **global mounting**). Project-layer
+files can be gated so an untrusted workspace is not read at all; see
+[workspace trust](trust.md). User and profile layers are not gated.
 
 | # | Source | Path | Semantics |
 |---|---|---|---|
@@ -29,9 +31,10 @@ managed yml of the same scope and leaves the original file unchanged.
 
 - Project-layer rows: each project mounts its own `mcp-client` instance, made
   visible only to sessions whose original project (`session.header.cwd`) is
-  that project via `tools.restrict({ deny })`. dsh 0.2.1's `working_directory`
-  changes the execution directory without changing `header.cwd`, so it does
-  not move this visibility.
+  that project via `tools.restrict({ deny })`. Changing the execution directory
+  does not retarget this visibility. `<projectRoot>` is the nearest `.git`
+  ancestor of the session cwd; the other directories of a DSH 0.4
+  multi-directory workspace are not discovered (see [how it works](how-it-works.md)).
 - User-layer rows: **exactly one connection at the host level**, independent of
   the number of projects, visible to every session; no more per-project
   fan-out. An empty `cwd` inherits the host working directory (an empty
@@ -44,18 +47,10 @@ managed yml of the same scope and leaves the original file unchanged.
   line, the user-layer row is **skipped** and recorded as
   `skipReason: "name-taken"` in the snapshot (no renaming, to avoid
   `serverName` reservation conflicts).
-- **On-demand project mounts** (v0.6.0): the catalog and effective names are
-  still computed for every known project. Before any workspace is focused,
-  project-layer fibers are created only for projects with a live session or
-  the process cwd, and they unmount after a 5 minute grace once the last
-  session leaves. After the user focuses a workspace (opening its session,
-  or continuing to work in it), only that project stays mounted; every other
-  workspace unmounts immediately. Desktop does not dispose the previous
-  session on switch, so leaving those servers up would leak their tools into
-  the global tool list. The project entry and file watcher remain, and the
-  row is listed in `summary.idle` with `skipReason: "idle"` (more specific
-  skips such as `env-missing` are preserved). Idle is not `unhealthy`.
-  User-layer globals stay resident.
+- **Project mounts**: all discovered workspaces with MCP configuration stay
+  mounted for the lifetime of the plugin. Session focus controls the settings
+  target. Each session can discover its own workspace tools and the applicable
+  user-layer tools. Lazy servers still connect on demand.
 
 A server that registers more than `DSH_MCP_TOOL_BUDGET_WARN` tools or
 description/schema bytes (default 200 / 256KiB) is warned once per crossing
@@ -150,5 +145,4 @@ If both plugins run in one host, the same `serverName` can be spawned twice.
 Prefer a single plugin per project, or keep this plugin on `.dsh/mcp.yml` and
 the other on `.dsh/mcp.json`. `globalNames()` only sees official loader patch
 rows, not tools the other plugin registered at runtime, so rename-to-avoid
-does not cover that other instance. See the README section
-[Coexistence with other MCP manager plugins](../../README.md#coexistence-with-other-mcp-manager-plugins).
+does not cover that other instance.

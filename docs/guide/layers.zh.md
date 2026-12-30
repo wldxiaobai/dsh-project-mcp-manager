@@ -2,10 +2,11 @@
 
 [English](layers.md) | 中文
 
-[← 返回 README](../README.zh.md) ｜ 相关：[配置格式](format.zh.md) · [`${VAR}` 展开](env-expansion.zh.md) · [CLI `dsh-mcp`](cli.zh.md)
+[← 返回 README](../README.zh.md) ｜ 相关：[配置格式](format.zh.md) · [`${VAR}` 展开](env-expansion.zh.md) · [workspace 信任门](trust.zh.md) · [CLI `dsh-mcp`](cli.zh.md)
 
 插件读取七个来源，按**先到先得**合并。前三层属于**项目层**（按项目装载、按会话
-隔离），后四层属于**用户层**（宿主级**全局装载**）：
+隔离），后四层属于**用户层**（宿主级**全局装载**）。项目层可以加门，未受信任的
+工作区完全不读；见 [workspace 信任门](trust.zh.md)。用户层与 profile 层不加门。
 
 | 序 | 来源 | 路径 | 语义 |
 |---|---|---|---|
@@ -25,8 +26,9 @@
 **全局装载 vs 项目装载**：
 
 - 项目层行：每个项目各挂一个 `mcp-client` 实例，经 `tools.restrict({ deny })` 只对
-  原始项目（`session.header.cwd`）落在该项目的会话可见。dsh 0.2.1 的
-  `working_directory` 只改当前执行目录，不改 `header.cwd`，因此不挪这层可见性。
+  原始项目（`session.header.cwd`）落在该项目的会话可见。改变执行目录不改变项目归属。
+  `<projectRoot>` 取会话 cwd 向上最近的 `.git` 祖先；DSH 0.4 多目录工作区的其它目录
+  不参与发现，见[工作原理](how-it-works.zh.md)。
 - 用户层行：**宿主级只挂一条连接**，与项目数量无关，对所有会话可见；不再按项目
   fan-out。空 `cwd` 继承宿主工作目录（项目层空 `cwd` = 项目根）。
 - **项目侧压制**：某个项目的自身行（同名、归一化同名或同服务身份）遮蔽了某条用户层
@@ -34,13 +36,9 @@
   仍然只有一条。
 - 与 profile patch 行里的全局 mcp-client 服务器同名时，用户层行**跳过**并在快照里记
   `skipReason: "name-taken"`（不改名，避免 `serverName` 预留冲突）。
-- **按需挂载**（v0.6.0）：扫描与生效名仍按全量已知项目计算。尚未聚焦时，项目层只给
-  有活跃会话或进程 cwd 的项目发起装载，最后一次会话离开且该项目不是 cwd 后宽限
-  5 分钟再卸载。用户聚焦某个工作区之后（打开会话，或在该会话里继续活动），项目层
-  只保留这一处，其它工作区立刻卸载——桌面端切走不会销毁上一个会话，不能让它的
-  MCP 继续留在全局工具层。条目与文件监听保留，行记 `skipReason: "idle"` 并进入
-  `summary.idle`（已有更具体的 `env-missing` 等不覆盖）。idle **不算**
-  `unhealthy`。用户层仍常驻。
+- **工作区挂载**：已发现且有 MCP 配置的工作区在插件运行期间保持装载。
+  焦点决定管理页的当前工作区。各会话只发现自己的工作区工具和适用的用户层工具。
+  Lazy 服务器仍按需建立连接。
 
 某生效名注册的工具数或描述/schema 字节超过 `DSH_MCP_TOOL_BUDGET_WARN`（缺省 200 /
 256KiB）时每次越过阈值告警一次，并写入诊断摘要 `summary.toolBudget`；回落到
@@ -109,4 +107,4 @@
 若两个插件同时在一个宿主里跑，同名服务器可能被启动两次。建议同一项目只启用
 一个，或让本插件走 `.dsh/mcp.yml`、对方走 `.dsh/mcp.json`。`globalNames()`
 只看见官方 loader patch 行，看不见对方运行时注册的工具，因此改名避让不会覆盖
-对方实例。详见 [与同类插件共存](../README.zh.md#与同类插件共存)。
+对方实例。
