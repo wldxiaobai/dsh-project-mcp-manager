@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-30
+
+Versioned together with `@wldxiaobai/dsh-project-mcp-ui` 0.14.2. No code changes
+from 0.14.1. This is the first release of the DSH 0.3 line published under the
+`@wldxiaobai` scope, and the first published through npm Trusted Publishing
+(GitHub Actions OIDC) under the `dsh-0.3` dist-tag; `latest` keeps tracking the
+DSH 0.4 line.
+
+### Changed
+
+- **npm packages renamed** to the `@wldxiaobai` scope:
+  `dsh-project-mcp-manager` → `@wldxiaobai/dsh-project-mcp-manager` and
+  `dsh-project-mcp-ui` → `@wldxiaobai/dsh-project-mcp-ui` (the same change as
+  0.15.1 on the DSH 0.4 line). The unscoped names are frozen at 0.13.0 and
+  receive no further versions. Only the npm identity changed: the
+  managed-block markers in `mcp.yml`, the `mcp-project` / `mcp-project-ui` row
+  ids, the configuration format and the `dsh-mcp` CLI are untouched. DSH 0.3
+  users install `@wldxiaobai/dsh-project-mcp-manager@dsh-0.3`; `@latest`
+  tracks the DSH 0.4 line and is rejected by 0.3 hosts.
+- **Publishing moved to npm Trusted Publishing**: `.github/workflows/publish.yml`
+  publishes both packages on `v*` tags with a short-lived OIDC token (no
+  `NPM_TOKEN` in secrets) and tags them `dsh-0.3`.
+
+### Added
+
+- `publishConfig.access: "public"` on both packages.
+
 ## [0.14.1] - 2026-12-23
 
 Versioned together with `dsh-project-mcp-ui` 0.14.1. Code quality, CI supply-chain
@@ -1367,7 +1394,8 @@ carry an explicit `type`.
 Security note: `stdio` lines in `.dsh/mcp.yml` spawn their `command` inside the dsh host
 process, so project files are executable-code carriers — add them only in trusted projects.
 
-[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.1...HEAD
+[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.2...HEAD
+[0.14.2]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.12.0...v0.13.0
