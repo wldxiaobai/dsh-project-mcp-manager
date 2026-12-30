@@ -78,7 +78,7 @@ MCP 管理页抬头按当前会话显示两个估算：
 只需安装 `@wldxiaobai/dsh-project-mcp-manager`，它同时带上核心装载器和 MCP 管理页。bundle
 的组成见[安装](guide/settings-ui.zh.md#安装)。
 
-> **包已改名**：npm 包改为 `@wldxiaobai/dsh-project-mcp-manager` 与
+> **包已改名（v0.15.1）**：npm 包改为 `@wldxiaobai/dsh-project-mcp-manager` 与
 > `@wldxiaobai/dsh-project-mcp-ui` 发布；无作用域的旧包名冻结在 0.13.0（DSH 0.2），
 > 不再有新版本。其它一切不变——`mcp.yml` 受管块标记、`mcp-project` / `mcp-project-ui`
 > row id 与所有配置文件都保持原样——老 profile 两条命令即可迁移（桌面端把 `web` 换成

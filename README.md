@@ -93,7 +93,7 @@ on this basis rather than shown as zero. Details:
 Install only `@wldxiaobai/dsh-project-mcp-manager`; it brings the core loader and
 the MCP Manager page. How the bundle is laid out: [install](docs/guide/settings-ui.md#install).
 
-> **Package renamed.** The npm packages now publish as
+> **Package renamed (v0.15.1).** The npm packages now publish as
 > `@wldxiaobai/dsh-project-mcp-manager` and `@wldxiaobai/dsh-project-mcp-ui`. The
 > unscoped names are frozen at 0.13.0 (DSH 0.2) and receive no further releases.
 > Nothing else changed — the `mcp.yml` managed-block markers, the `mcp-project` /

@@ -28,6 +28,7 @@ Most records are written in Chinese.
 
 ## Release notes
 
+[v0.15.1](releases/v0.15.1.md) ·
 [v0.15.0](releases/v0.15.0.md) ·
 [v0.14.1](releases/v0.14.1.md) ·
 [v0.14.0](releases/v0.14.0.md) ·
