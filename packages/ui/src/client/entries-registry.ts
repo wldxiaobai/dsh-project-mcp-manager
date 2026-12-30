@@ -11,7 +11,7 @@ export const PANEL_ID = "project-mcp";
 /** 设置 → 通用 那一行的 id；它不属于两个入口，始终存在。 */
 export const ENTRIES_ROW_ID = "mcp-entries";
 /** manager bundle 的包名，同时是插件管理页 bundle 配置项的 key。 */
-export const MANAGER_BUNDLE = "dsh-project-mcp-manager";
+export const MANAGER_BUNDLE = "@wldxiaobai/dsh-project-mcp-manager";
 /** 语言字典命名空间。 */
 export const NS = "settings.projectMcp";
 
@@ -41,7 +41,7 @@ export interface EntryRegistrations {
   readonly settingsSectionIcon: object;
   /** 设置 → 通用 里的入口开关行。 */
   readonly generalRow: object;
-  /** 插件管理页 → dsh-project-mcp-manager 页面里的入口开关行。 */
+  /** 插件管理页 → @wldxiaobai/dsh-project-mcp-manager 页面里的入口开关行。 */
   readonly pluginEntries: object;
 }
 

@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import type { Context } from "@deepseek-ai/cordis";
 import { openNativeTextFile } from "@deepseek-ai/dsh-native-command";
 import Schema from "@deepseek-ai/schemastery";
-import { projectKeyOf, serviceIdentityKeyOf, type McpRowSource, type ProjectFileState } from "dsh-project-mcp-manager";
+import { projectKeyOf, serviceIdentityKeyOf, type McpRowSource, type ProjectFileState } from "@wldxiaobai/dsh-project-mcp-manager";
 import {
   MCP_UI_ADD_PATH,
   MCP_UI_OPEN_PATH,

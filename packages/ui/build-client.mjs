@@ -2,7 +2,7 @@ import * as esbuild from "esbuild";
 import { PANEL_CSS } from "./src/client/style.ts";
 import { writeFileSync } from "node:fs";
 
-const id = "dsh-project-mcp-ui";
+const id = "@wldxiaobai/dsh-project-mcp-ui";
 const result = await esbuild.build({
   entryPoints: ["src/client/index.ts"],
   bundle: true,
