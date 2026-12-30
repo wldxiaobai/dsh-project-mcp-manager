@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-30
+
+Versioned together with `@wldxiaobai/dsh-project-mcp-ui` 0.15.1. No code
+changes from 0.15.0 ([#43](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/43)):
+this is the first release published under the `@wldxiaobai` scope, so 0.15.0
+itself never reached npm. The previous npm account could no longer sign in
+(lost 2FA credentials), and the unscoped packages are frozen at 0.13.0.
+
 ### Changed
 
 - **npm packages renamed** to the `@wldxiaobai` scope:
@@ -21,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dsh plugin --profile <p> add @wldxiaobai/dsh-project-mcp-manager@latest`.
   `cordis.patch.yml` row names, the browser bundle id and the
   `plugins.bundle.config` key follow the package name.
+
+### Added
+
+- `publishConfig.access: "public"` on both packages, so the scoped names
+  publish publicly without a per-command `--access public`.
 
 ## [0.15.0] - 2026-12-29
 
@@ -1460,7 +1473,8 @@ carry an explicit `type`.
 Security note: `stdio` lines in `.dsh/mcp.yml` spawn their `command` inside the dsh host
 process, so project files are executable-code carriers — add them only in trusted projects.
 
-[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.15.0...HEAD
+[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.0...v0.14.1
 [0.14.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.0...v0.14.1
