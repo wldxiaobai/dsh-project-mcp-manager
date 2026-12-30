@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-30
+
+Versioned together with `@wldxiaobai/dsh-project-mcp-ui` 0.15.2. No code changes
+from 0.15.1. This is the first release published through npm Trusted Publishing
+(GitHub Actions OIDC, [#44](https://github.com/wldxiaobai/dsh-project-mcp-manager/pull/44)):
+the Publish workflow exchanges a short-lived ID token for an npm publish token, so
+no long-lived `NPM_TOKEN` is stored anywhere. The release exists to verify that
+pipeline.
+
+### Changed
+
+- Publishing moved to `.github/workflows/publish.yml` (triggered by `v*` tags,
+  `environment: release`). The DSH 0.3 and 0.2 support lines publish the same
+  way from their branches under the `dsh-0.3` and `dsh-0.2` dist-tags, so
+  `latest` keeps tracking this line.
+
 ## [0.15.1] - 2026-12-30
 
 Versioned together with `@wldxiaobai/dsh-project-mcp-ui` 0.15.1. No code
@@ -1473,7 +1489,8 @@ carry an explicit `type`.
 Security note: `stdio` lines in `.dsh/mcp.yml` spawn their `command` inside the dsh host
 process, so project files are executable-code carriers — add them only in trusted projects.
 
-[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.15.1...HEAD
+[unreleased]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.15.2...HEAD
+[0.15.2]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.15.1...v0.15.2
 [0.15.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/wldxiaobai/dsh-project-mcp-manager/compare/v0.14.0...v0.14.1
