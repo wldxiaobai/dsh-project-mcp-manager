@@ -22,6 +22,12 @@ pipeline.
   `environment: release`). The DSH 0.3 and 0.2 support lines publish the same
   way from their branches under the `dsh-0.3` and `dsh-0.2` dist-tags, so
   `latest` keeps tracking this line.
+- The UI package now declares `repository` (the monorepo URL with
+  `directory: packages/ui`), and both packages use the canonical
+  `https://github.com/wldxiaobai/dsh-project-mcp-manager` URL. npm's provenance
+  verification, which runs automatically with Trusted Publishing, requires the
+  package's `repository.url` to match the repository named in the provenance
+  statement.
 
 ## [0.15.1] - 2026-12-30
 
