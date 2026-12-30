@@ -1,13 +1,13 @@
-# dsh-project-mcp-ui
+# @wldxiaobai/dsh-project-mcp-ui
 
 Two entries for [dsh-project-mcp-manager](https://github.com/wldxiaobai/dsh-project-mcp-manager) — a main sidebar row and page, and a settings sidebar section — both opening the same panel. It lists the servers the loader will run, and writes only the managed `mcp.yml` for that scope. A same-name copy in another file stays as a note on that card. A non-yml row with a different name but the same command and arguments, or the same URL, is left off the list. Add MCP opens a form and writes the row. Fill from clipboard reads one JSON or YAML server into that form. MCP config stays beside it and opens the file for anything the form does not cover. Each card and the add dialog also switch a row between Eager and Lazy (on-demand) loading; active Lazy rows show as on standby rather than running, and their per-tool visibility is managed through the row's `tools.allow` / `tools.deny` instead of the tool button. The page opens on a **Current workspace** header (name, path, server counts) and pins that workspace group. **Settings → General → MCP management page entries** chooses which of the two entries appear; the same row is also shown on the manager bundle's page in the plugin manager. The main page's back button returns to the conversation without changing the session.
 
 The default manager bundle includes this UI package automatically. Install only the manager into the profile you use:
 
 ```powershell
-dsh plugin --profile web add dsh-project-mcp-manager@latest
+dsh plugin --profile web add @wldxiaobai/dsh-project-mcp-manager@dsh-0.3
 # Or, for the desktop app:
-dsh plugin --profile desktop add dsh-project-mcp-manager@latest
+dsh plugin --profile desktop add @wldxiaobai/dsh-project-mcp-manager@dsh-0.3
 ```
 
 The core-plus-UI bundle is included in source version **0.8.0**; these npm examples apply after both 0.8.0 packages are published. A Git tag does not publish to npm. The manager depends on this package at the same exact version, and this package keeps its exact-version manager peer dependency. Both packages must be versioned and published together. This package no longer declares a standalone `dsh.bundle` and should not be selected separately in a profile.
