@@ -105,6 +105,10 @@ the MCP Manager page. How the bundle is laid out: [install](docs/guide/settings-
 > dsh plugin --profile web add @wldxiaobai/dsh-project-mcp-manager@latest
 > ```
 
+DSH 0.3 and 0.2 users: the support lines publish under their own dist-tags —
+`@wldxiaobai/dsh-project-mcp-manager@dsh-0.3` (v0.14.x) and `@dsh-0.2` (v0.13.x).
+`@latest` is the DSH 0.4 line only.
+
 **Prerequisite: install dsh itself** (skip if you already have it). Download
 DeepSeek Harness from the official page:
 <https://www.deepseek.com/harness/>. To install it from npm or GitHub instead:

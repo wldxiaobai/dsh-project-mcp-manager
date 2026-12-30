@@ -89,6 +89,10 @@ MCP 管理页抬头按当前会话显示两个估算：
 > dsh plugin --profile web add @wldxiaobai/dsh-project-mcp-manager@latest
 > ```
 
+DSH 0.3 / 0.2 用户：support 线以各自的 dist-tag 发布——
+`@wldxiaobai/dsh-project-mcp-manager@dsh-0.3`（v0.14.x）与 `@dsh-0.2`（v0.13.x）；
+`@latest` 只跟随 DSH 0.4 线。
+
 **前置：安装 dsh 本体**（已安装可跳过）。推荐从官方下载页获取 DeepSeek Harness：
 <https://www.deepseek.com/harness/>。也可以从 npm 或 GitHub 安装：
 
