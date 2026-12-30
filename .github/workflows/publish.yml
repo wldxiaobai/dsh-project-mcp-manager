@@ -1,0 +1,58 @@
+name: Publish
+
+# Publishes both packages to npm through npm Trusted Publishing (GitHub Actions
+# OIDC): the runner exchanges a short-lived signed ID token for an npm publish
+# token, so no long-lived NPM_TOKEN lives in repository or organization secrets.
+#
+# Prerequisites, per package, on npmjs.com → package → Settings → Trusted Publisher:
+#   GitHub Actions · organization `wldxiaobai` · repository `dsh-project-mcp-manager`
+#   · workflow filename `publish.yml` · environment `release`.
+# The packages must already exist on npm before a trusted publisher can be
+# configured, so the first release of any new package name is published by hand.
+#
+# Do not add NPM_TOKEN, NODE_AUTH_TOKEN or an `_authToken` line to this job:
+# pnpm skips OIDC as soon as a static token is present.
+#
+# Actions are pinned to full commit SHAs (as in dsh-compat.yml); the trailing
+# comments name the major version so Dependabot can propose SHA bumps.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: 12.3.4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and test (pretest builds core, then UI)
+        run: pnpm test
+
+      # The manager depends on the UI at the same exact version, so the UI must
+      # be on the registry first. --no-git-checks: a tag checkout is a detached
+      # HEAD, which pnpm's default publish-branch check would reject.
+      - name: Publish UI
+        run: pnpm --filter @wldxiaobai/dsh-project-mcp-ui publish --no-git-checks
+
+      - name: Publish manager
+        run: pnpm --filter @wldxiaobai/dsh-project-mcp-manager publish --no-git-checks
